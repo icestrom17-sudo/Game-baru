@@ -9,6 +9,8 @@ import random
 import math
 import os
 
+from sprites import SpriteMixin
+
 
 # =================================================================
 # TOMBOL PIL (bulat, semi transparan) - pengganti Button bawaan Kivy
@@ -77,7 +79,7 @@ class PillButton(Widget):
 # =================================================================
 # GAME UTAMA
 # =================================================================
-class DarkKnightGame(Widget):
+class DarkKnightGame(SpriteMixin, Widget):
 
     GRAVITY = 1900
     MOVE_SPEED = 300
@@ -106,6 +108,7 @@ class DarkKnightGame(Widget):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._init_sprites()
 
         self.room_order = ["gerbang", "lorong", "istirahat", "kabut", "reruntuhan", "arena_bos"]
         self.rooms = self._build_rooms()
@@ -917,7 +920,7 @@ class DarkKnightGame(Widget):
             else:
                 self._draw_map()
 
-    def _draw_background(self):
+    def _vec_background(self):
         Color(0.02, 0.02, 0.06, 1)
         Rectangle(pos=(0, 0), size=(self.width, self.height))
 
@@ -933,14 +936,14 @@ class DarkKnightGame(Widget):
             Color(0.12, 0.12, 0.18, 1)
             Rectangle(pos=(0, 0), size=(self.width, self.FLOOR_Y))
 
-    def _draw_platforms(self, room):
+    def _vec_platforms(self, room):
         Color(0.16, 0.16, 0.24, 1)
         for p in room["platforms"]:
             x = self.w2s(p["x"])
             if -220 < x < self.width + 220:
                 RoundedRectangle(pos=(x, p["y"]), size=(p["w"], p["h"]), radius=[6])
 
-    def _draw_spikes(self, room):
+    def _vec_spikes(self, room):
         Color(0.75, 0.15, 0.2, 1)
         for s in room["spikes"]:
             x = self.w2s(s["x"])
@@ -949,7 +952,7 @@ class DarkKnightGame(Widget):
                 sx = x + i * 18
                 Triangle(points=[sx, s["y"], sx + 9, s["y"] + s["h"] + 14, sx + 18, s["y"]])
 
-    def _draw_doors(self, room):
+    def _vec_doors(self, room):
         for d in room["doors"]:
             x = self.w2s(d["x"])
             if -100 < x < self.width + 100:
@@ -958,7 +961,7 @@ class DarkKnightGame(Widget):
                 Color(0.7, 0.85, 1, 0.6)
                 Line(rounded_rectangle=(x, d["y"], d["w"], d["h"], 10), width=2)
 
-    def _draw_bench(self, room):
+    def _vec_bench(self, room):
         bench = room.get("bench")
         if not bench:
             return
@@ -971,7 +974,7 @@ class DarkKnightGame(Widget):
         Color(1, 0.9, 0.6, 0.5)
         Ellipse(pos=(x - 10, bench["y"] + 34 + glow), size=(20, 14))
 
-    def _draw_enemies(self, room):
+    def _vec_enemies(self, room):
         for e in room["enemies"]:
             if not e["alive"]:
                 continue
@@ -1004,13 +1007,13 @@ class DarkKnightGame(Widget):
                 Color(1, 0.6, 0.2, 1)
                 Ellipse(pos=(x - 6, y + 8), size=(12, 12))
 
-    def _draw_enemy_bullets(self):
+    def _vec_enemy_bullets(self):
         Color(1, 0.5, 0.3, 1)
         for b in self.enemy_bullets:
             x = self.w2s(b["x"])
             Ellipse(pos=(x - 7, b["y"] - 7), size=(14, 14))
 
-    def _draw_throne(self, room):
+    def _vec_throne(self, room):
         x = self.w2s(self.boss_home_x)
 
         # Latar lengkungan batu di belakang singgasana (kedalaman "duduk di belakang")
@@ -1080,6 +1083,8 @@ class DarkKnightGame(Widget):
                 Ellipse(pos=(ex - 3, ey - 3), size=(6, 6))
 
         if self.sword_stuck_x is not None:
+            if self._tex_stuck_sword():
+                return
             sx = self.w2s(self.sword_stuck_x)
             wiggle = 4 * math.sin(self.anim_timer * 25) if self.boss_pulling else 0
 
@@ -1104,7 +1109,7 @@ class DarkKnightGame(Widget):
             Rectangle(pos=(sx - 18 + wiggle, self.FLOOR_Y + 118), size=(36, 12))
             Ellipse(pos=(sx - 6 + wiggle, self.FLOOR_Y + 128), size=(20, 20))
 
-    def _draw_boss(self):
+    def _vec_boss(self):
         if self.boss_hp <= 0:
             return
 
@@ -1176,14 +1181,14 @@ class DarkKnightGame(Widget):
             frac = max(0, self.boss_timer) / self.VULNERABLE_DURATION
             Rectangle(pos=(x - 30, y + 196), size=(160 * frac, 6))
 
-    def _draw_player_trail(self):
+    def _vec_player_trail(self):
         for tr in self.trail:
             x, y, facing, alpha = tr
             xs = self.w2s(x)
             Color(0.5, 0.8, 1, alpha)
             RoundedRectangle(pos=(xs, y), size=(60, 90), radius=[10])
 
-    def _draw_player(self):
+    def _vec_player(self):
         if self.invuln_timer > 0 and not self.is_dashing:
             if int(self.invuln_timer * 12) % 2 == 0:
                 return
@@ -1248,14 +1253,14 @@ class DarkKnightGame(Widget):
                 Color(1, 0.85, 0.3, 0.9)
                 Triangle(points=[flash_x, y + 49, flash_x + 14 * facing, y + 55, flash_x + 14 * facing, y + 43])
 
-    def _draw_player_bullets(self):
+    def _vec_player_bullets(self):
         Color(1, 0.9, 0.4, 1)
         r = self.BULLET_RADIUS
         for atk in self.player_bullets:
             x = self.w2s(atk["x"])
             Ellipse(pos=(x - r, atk["y"] - r), size=(r * 2, r * 2))
 
-    def _draw_ui(self):
+    def _vec_ui(self):
         # Pip HP (mask) di kiri atas
         pip_size = 22
         gap = 8

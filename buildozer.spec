@@ -11,6 +11,8 @@ requirements = python3,kivy
 p4a.branch = develop
 
 orientation = landscape
+icon.filename = %(source.dir)s/assets/icon.png
+presplash.filename = %(source.dir)s/assets/presplash.png
 fullscreen = 1
 
 android.permissions = INTERNET
