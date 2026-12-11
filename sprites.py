@@ -6,7 +6,7 @@ import math
 import os
 
 from kivy.core.image import Image as CoreImage
-from kivy.graphics import Color, Rectangle, Ellipse, Triangle
+from kivy.graphics import Color, Rectangle, Ellipse, Triangle, PushMatrix, PopMatrix, Rotate
 
 ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 # Tekstur Kivy yang dimuat dari file tersimpan "terbalik" secara vertikal,
@@ -182,8 +182,28 @@ class SpriteMixin:
             self._blit("player_idle", xs - 20, y - 4, 100, 130, facing < 0,
                        color=(0.5, 0.8, 1, alpha))
 
+    _PLAYER_NEEDS = ("player_idle", "player_run1", "player_run2", "player_jump",
+                     "player_crouch", "player_sit", "arm_down", "arm_gun",
+                     "sword_held", "sword_back", "holster_full", "holster_empty")
+
+    def _draw_held_sword(self, cx, by, facing, tint):
+        """Pedang di tangan: diam miring ke depan, saat menebas diayun memutar di tangan."""
+        hx = cx + 23.5 * facing
+        hy = by + 36
+        if self.melee_anim > 0:
+            p = min(1.0, 1 - max(0.0, self.melee_anim) / 0.18)
+            e = p * p * (3 - 2 * p)
+            base = 55 + (-115 - 55) * e
+        else:
+            base = -35
+        PushMatrix()
+        Rotate(angle=base * facing, origin=(hx, hy))
+        Color(*tint)
+        Rectangle(texture=self.tex["sword_held"], pos=(hx - 20, hy - 24), size=(40, 130))
+        PopMatrix()
+
     def _draw_player(self):
-        if not self._has("player_idle", "player_run1", "player_run2", "player_jump"):
+        if not self._has(*self._PLAYER_NEEDS):
             return self._vec_player()
         if self.invuln_timer > 0 and not self.is_dashing:
             if int(self.invuln_timer * 12) % 2 == 0:
@@ -193,10 +213,47 @@ class SpriteMixin:
         y = self.player_y
         facing = self.facing
         flip = facing < 0
-        bob = math.sin(self.anim_timer * 3) * 2 if self.state == "idle" else 0
+        cx = x + 30            # tengah badan
+        ox = cx - 100          # sisi kiri kanvas overlay (lebar 200)
+        rest = getattr(self, "rest_state", None)
+        weapon = getattr(self, "weapon_in_hand", None)
         tint = (0.55, 0.9, 1.0, 0.95) if self.is_dashing else (1, 1, 1, 1)
 
-        self._blit(self._player_frame(), x - 20, y - 4 + bob, 100, 130, flip, tint)
+        # --- duduk di bangku ---
+        if rest is not None:
+            by = y - 4
+            self._blit("sword_back", ox, by, 200, 130, flip)
+            self._blit("player_sit" if rest == "seated" else "player_crouch", x - 20, by, 100, 130, flip)
+            if rest == "seated":
+                pulse = 0.5 + 0.5 * math.sin(self.anim_timer * 4)
+                Color(0.5, 0.85, 1, 0.10 + 0.10 * pulse)
+                Ellipse(pos=(cx - 60, by - 6), size=(120, 150))
+                Color(0.7, 0.95, 1, 0.5)
+                for i in range(3):
+                    t = (self.anim_timer * 0.7 + i / 3.0) % 1.0
+                    px = cx - 18 + i * 20 + math.sin(self.anim_timer * 3 + i) * 5
+                    Ellipse(pos=(px, by + 40 + t * 90), size=(5, 5))
+            return
+
+        bob = math.sin(self.anim_timer * 3) * 2 if self.state == "idle" else 0
+        by = y - 4 + bob
+
+        if weapon != "sword":
+            self._blit("sword_back", ox, by, 200, 130, flip, tint)
+        self._blit(self._player_frame(), x - 20, by, 100, 130, flip, tint)
+        self._blit("holster_empty" if weapon == "gun" else "holster_full", ox, by, 200, 130, flip, tint)
+
+        if weapon == "gun":
+            self._blit("arm_gun", ox, by, 200, 130, flip, tint)
+            if self.gun_flash > 0:
+                fx = cx + 54 * facing
+                fy = by + 58
+                Color(1, 0.85, 0.3, 0.9)
+                Triangle(points=[fx, fy, fx + 18 * facing, fy + 8, fx + 18 * facing, fy - 8])
+        else:
+            if weapon == "sword":
+                self._draw_held_sword(cx, by, facing, tint)
+            self._blit("arm_down", ox, by, 200, 130, flip, tint)
 
         if self.melee_anim > 0 and "slash" in self.tex:
             progress = 1 - (self.melee_anim / 0.18)
@@ -204,13 +261,6 @@ class SpriteMixin:
             sw, sh = 150, 120
             sx = x + 42 if facing > 0 else x + 18 - sw
             self._blit("slash", sx, y + 6, sw, sh, flip, (1, 1, 1, alpha))
-        elif "pistol" in self.tex:
-            gx = x + 34 if facing > 0 else x - 6
-            self._blit("pistol", gx, y + 36, 32, 16, flip)
-            if self.gun_flash > 0:
-                fx = gx + (32 if facing > 0 else 0)
-                Color(1, 0.85, 0.3, 0.9)
-                Triangle(points=[fx, y + 45, fx + 16 * facing, y + 52, fx + 16 * facing, y + 38])
 
     # ---------------------------------------------------------
     # BOSS

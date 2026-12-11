@@ -99,7 +99,7 @@ def lerp(c1, c2, t):
 # =================================================================
 # PEMAIN  (100 x 130 satuan, badan di tengah x=50, kaki di y=126)
 # =================================================================
-def player(name, lf=0.0, lb=0.0, bob=0.0, sway=0.0, tuck=False):
+def player(name, lf=0.0, lb=0.0, bob=0.0, sway=0.0, tuck=False, pose=None):
     s = S(100, 130)
     CAPE = (16, 14, 26, 255)
     CAPE2 = (32, 28, 50, 255)
@@ -114,13 +114,29 @@ def player(name, lf=0.0, lb=0.0, bob=0.0, sway=0.0, tuck=False):
     s.poly([(48, 62 + bob), (40, 66 + bob), (34 + sway * .8, 100), (42 + sway * .6, 112), (52, 96)], CAPE2)
 
     # kaki
-    y1 = 112 if tuck else 122
-    s.rect(36 + lb, 98, 46 + lb, y1, (14, 14, 24, 255), r=3)
-    s.ell(33 + lb, y1 - 5, 52 + lb, y1 + 5, (10, 10, 18, 255))
-    s.rect(50 + lf, 98, 61 + lf, y1, (22, 22, 36, 255), r=3)
-    s.ell(48 + lf, y1 - 5, 68 + lf, y1 + 5, (14, 14, 24, 255))
-    # lutut
-    s.ell(51 + lf, 104, 60 + lf, 112, (70, 76, 104, 255))
+    if pose == "sit":
+        s.rect(40, 94, 70, 104, (14, 14, 24, 255), r=4)
+        s.rect(58, 100, 68, 124, (14, 14, 24, 255), r=3)
+        s.ell(56, 119, 80, 129, (10, 10, 18, 255))
+        s.rect(42, 92, 78, 104, (22, 22, 36, 255), r=4)
+        s.rect(68, 100, 79, 124, (22, 22, 36, 255), r=3)
+        s.ell(66, 119, 90, 129, (14, 14, 24, 255))
+        s.ell(69, 94, 79, 104, (70, 76, 104, 255))
+    elif pose == "crouch":
+        s.line([(40, 106), (58, 113)], (14, 14, 24, 255), 11)
+        s.line([(58, 113), (54, 124)], (14, 14, 24, 255), 10)
+        s.ell(46, 120, 68, 129, (10, 10, 18, 255))
+        s.line([(46, 106), (66, 113)], (22, 22, 36, 255), 11)
+        s.line([(66, 113), (63, 124)], (22, 22, 36, 255), 10)
+        s.ell(55, 120, 78, 129, (14, 14, 24, 255))
+        s.ell(62, 108, 71, 117, (70, 76, 104, 255))
+    else:
+        y1 = 112 if tuck else 122
+        s.rect(36 + lb, 98, 46 + lb, y1, (14, 14, 24, 255), r=3)
+        s.ell(33 + lb, y1 - 5, 52 + lb, y1 + 5, (10, 10, 18, 255))
+        s.rect(50 + lf, 98, 61 + lf, y1, (22, 22, 36, 255), r=3)
+        s.ell(48 + lf, y1 - 5, 68 + lf, y1 + 5, (14, 14, 24, 255))
+        s.ell(51 + lf, 104, 60 + lf, 112, (70, 76, 104, 255))
 
     # badan zirah
     s.rect(33, 58 + bob, 68, 102 + bob, ARM, r=6)
@@ -134,9 +150,13 @@ def player(name, lf=0.0, lb=0.0, bob=0.0, sway=0.0, tuck=False):
     s.poly([(56, 60 + bob), (80, 56 + bob), (72, 78 + bob), (60, 76 + bob)], ARM_L)
     s.poly([(80, 56 + bob), (90, 50 + bob), (78, 66 + bob)], (110, 120, 150, 255))
 
-    # lengan depan
-    s.line([(66, 72 + bob), (73, 92 + bob)], ARM, 8)
-    s.ell(69, 90 + bob, 78, 99 + bob, (14, 14, 22, 255))
+    # lengan depan (pose normal: digambar terpisah sebagai overlay agar bisa ganti senjata)
+    if pose == "sit":
+        s.line([(66, 72), (72, 88)], ARM, 8)
+        s.ell(69, 86, 81, 98, (14, 14, 22, 255))
+    elif pose == "crouch":
+        s.line([(66, 72 + bob), (70, 92 + bob)], ARM, 8)
+        s.ell(66, 90 + bob, 76, 100 + bob, (14, 14, 22, 255))
 
     # tudung
     s.poly([(44, 6 + bob), (34, 28 + bob), (30, 58 + bob), (46, 68 + bob), (68, 62 + bob), (70, 38 + bob)], HOOD)
@@ -155,6 +175,87 @@ def gen_player():
     player("player_run1", 9, -9, -1, 7)
     player("player_run2", -9, 9, -1, 5)
     player("player_jump", 6, -2, 0, 12, tuck=True)
+    player("player_crouch", bob=10, sway=3, pose="crouch")
+    player("player_sit", pose="sit")
+
+
+# =================================================================
+# PERLENGKAPAN (overlay 200 x 130, pusat badan di x=100 => x sprite + 50)
+# =================================================================
+ARM_C = (34, 36, 54, 255)
+RIM_P = (110, 140, 195, 150)
+GOLD = (214, 172, 64, 255)
+LEATHER = (84, 56, 34, 255)
+
+
+def _blade(s, pts_line, width=5):
+    s.line(pts_line, (196, 204, 222, 255), width)
+    s.line(pts_line, (255, 255, 255, 170), width * 0.28)
+
+
+def arm_down():
+    s = S(200, 130)
+    s.line([(116, 72), (123, 92)], ARM_C, 8)
+    s.ell(119, 90, 128, 99, (14, 14, 22, 255))
+    s.finish("arm_down", rim=RIM_P)
+
+
+def arm_gun():
+    s = S(200, 130)
+    s.line([(116, 70), (134, 74)], ARM_C, 8)
+    s.rect(128, 66, 148, 76, (46, 48, 62, 255), r=2)
+    s.rect(144, 67, 152, 72, (30, 32, 44, 255), r=1)
+    s.poly([(130, 76), (138, 76), (136, 88), (129, 88)], (66, 44, 30, 255))
+    s.line([(130, 67), (148, 67)], (140, 150, 180, 230), 0.9)
+    s.ell(125, 70, 138, 83, (14, 14, 22, 255))
+    s.finish("arm_gun", rim=RIM_P)
+
+
+def sword_back():
+    s = S(200, 130)
+    # pedang di punggung: gagang & pelindung mengintip di balik bahu belakang
+    _blade(s, [(82, 58), (118, 116)], 5)
+    s.line([(76, 34), (81, 56)], LEATHER, 4.2)
+    s.line([(78, 38), (80, 52)], (40, 24, 18, 255), 1.0)
+    s.line([(68, 55), (94, 61)], GOLD, 3.6)
+    s.ell(70, 27, 80, 37, GOLD)
+    s.ell(73, 30, 77, 34, (120, 220, 255, 255))
+    s.finish("sword_back", rim=(60, 70, 100, 150))
+
+
+def holster(name, full):
+    s = S(200, 130)
+    # tali dada
+    s.line([(88, 60), (113, 100)], (70, 48, 30, 255), 3.6)
+    s.line([(88, 60), (113, 100)], (110, 80, 50, 200), 1.0)
+    # kantong pistol di pinggang
+    s.rect(106, 94, 120, 114, LEATHER, r=2)
+    s.rect(106, 94, 120, 98, (112, 80, 50, 255), r=1)
+    s.rect(112, 106, 114, 109, GOLD)
+    if full:
+        s.poly([(107, 95), (118, 95), (115, 85), (106, 88)], (56, 58, 74, 255))
+        s.line([(107, 90), (115, 88)], (150, 160, 190, 220), 0.9)
+    else:
+        s.ell(107, 93, 119, 98, (12, 8, 6, 255))
+    s.finish(name)
+
+
+def sword_held():
+    s = S(40, 130)
+    # pivot tangan di (20, 106)
+    s.glow(20, 40, 22, (130, 200, 255), 0.25)
+    s.poly([(15, 94), (25, 94), (24, 20), (20, 3), (16, 20)], (206, 214, 232, 255))
+    s.poly([(20, 94), (25, 94), (24, 20), (20, 3)], (150, 162, 190, 255))
+    s.line([(20, 88), (20, 12)], (255, 255, 255, 190), 1.1)
+    s.rect(7, 91, 33, 97, GOLD, r=2)
+    s.ell(5, 90, 12, 98, GOLD)
+    s.ell(28, 90, 35, 98, GOLD)
+    s.rect(17, 97, 23, 115, LEATHER, r=1)
+    for yy in (100, 105, 110):
+        s.line([(17, yy), (23, yy + 3)], (40, 24, 18, 255), 1.0)
+    s.ell(15, 114, 25, 124, GOLD)
+    s.ell(18, 117, 22, 121, (120, 220, 255, 255))
+    s.finish("sword_held", rim=(150, 190, 230, 150))
 
 
 # =================================================================
@@ -659,7 +760,8 @@ def icon():
 
 
 def build_preview():
-    names = ["player_idle", "player_run1", "player_run2", "player_jump", "crawler_1", "crawler_2",
+    names = ["player_idle", "player_run1", "player_run2", "player_jump", "player_crouch", "player_sit",
+             "arm_down", "arm_gun", "sword_back", "holster_full", "holster_empty", "sword_held", "crawler_1", "crawler_2",
              "flyer_1", "flyer_2", "spitter", "boss_idle", "boss_vuln", "sword_stuck", "slash", "pistol",
              "player_bullet", "enemy_bullet", "mask_full", "mask_empty", "door", "bench", "spikes", "moon"]
     W = 1500
@@ -692,6 +794,12 @@ def build_preview():
 
 if __name__ == "__main__":
     gen_player()
+    arm_down()
+    arm_gun()
+    sword_back()
+    holster("holster_full", True)
+    holster("holster_empty", False)
+    sword_held()
     crawler("crawler_1", 1)
     crawler("crawler_2", -1)
     flyer("flyer_1", True)

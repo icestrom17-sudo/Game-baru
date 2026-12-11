@@ -145,6 +145,14 @@ class DarkKnightGame(SpriteMixin, Widget):
         self.gun_flash = 0
         self.player_bullets = []
 
+        # Senjata di tangan: None (disimpan semua), "sword", atau "gun"
+        self.weapon_in_hand = None
+        # Duduk di bangku: None, "sitting_down", "seated", "standing_up"
+        self.rest_state = None
+        self.rest_timer = 0
+        self.rest_heal = 0
+        self.rest_lock = False
+
         self.enemy_bullets = []
         self.camera_x = 0
         self.map_open = False
@@ -433,6 +441,8 @@ class DarkKnightGame(SpriteMixin, Widget):
     def jump(self):
         if self.game_over or self.victory or self.map_open:
             return
+        if self._cancel_rest():
+            return
         if self.is_grounded and not self.is_dashing:
             self.player_vy = self.JUMP_POWER
             self.is_grounded = False
@@ -440,8 +450,11 @@ class DarkKnightGame(SpriteMixin, Widget):
     def melee_attack(self):
         if self.game_over or self.victory or self.map_open:
             return
+        if self._cancel_rest():
+            return
         if self.melee_cooldown > 0 or self.is_dashing:
             return
+        self.weapon_in_hand = "sword"
         self.melee_cooldown = self.MELEE_COOLDOWN
         self.melee_anim = 0.18
         self._do_melee_hit()
@@ -479,18 +492,23 @@ class DarkKnightGame(SpriteMixin, Widget):
     def ranged_attack(self):
         if self.game_over or self.victory or self.map_open:
             return
+        if self._cancel_rest():
+            return
         if self.gun_cooldown > 0 or self.is_dashing:
             return
+        self.weapon_in_hand = "gun"
         self.gun_cooldown = self.GUN_COOLDOWN
         self.gun_flash = 0.08
         self.player_bullets.append({
-            "x": self.player_x + (60 if self.facing > 0 else -10),
-            "y": self.player_y + 50,
+            "x": self.player_x + 30 + 52 * self.facing,
+            "y": self.player_y + 54,
             "vx": self.GUN_SPEED * self.facing
         })
 
     def dash(self):
         if self.game_over or self.victory or self.map_open:
+            return
+        if self._cancel_rest():
             return
         if self.dash_cooldown > 0 or self.is_dashing:
             return
@@ -512,6 +530,9 @@ class DarkKnightGame(SpriteMixin, Widget):
         self.player_vx = 0
         self.player_vy = 0
         self.enemy_bullets = []
+        self.rest_state = None
+        self.rest_lock = False
+        self.weapon_in_hand = None
         self.status_label.opacity = 0
         self.retry_button.opacity = 0
         self.retry_button.disabled = True
@@ -593,6 +614,15 @@ class DarkKnightGame(SpriteMixin, Widget):
             self.dash_cooldown -= dt
         if self.invuln_timer > 0:
             self.invuln_timer -= dt
+
+        if self.rest_state is not None:
+            self.player_vx = 0
+            self.player_vy = 0
+            self.player_y = self.FLOOR_Y
+            self.is_grounded = True
+            self.state = "idle"
+            self._update_rest(dt)
+            return
 
         if self.is_dashing:
             self.dash_timer -= dt
@@ -706,13 +736,68 @@ class DarkKnightGame(SpriteMixin, Widget):
     def _check_bench(self):
         room = self.rooms[self.current_room]
         bench = room.get("bench")
-        if bench and abs(self.player_x - bench["x"]) < 50:
-            if self.masks < self.MAX_MASKS:
-                self._show_notice("Beristirahat... HP dipulihkan")
-            self.masks = self.MAX_MASKS
+        if not bench:
+            self.rest_lock = False
+            return
+        dist = abs(self.player_x - bench["x"])
+        if dist >= 110:
+            self.rest_lock = False
+        if dist < 60:
+            # titik respawn selalu tersimpan di bangku
             self.respawn_room = self.current_room
             self.respawn_x = bench["x"]
             self.respawn_y = self.FLOOR_Y
+            if (self.rest_state is None and not self.rest_lock
+                    and self.masks < self.MAX_MASKS
+                    and self.is_grounded and not self.is_dashing):
+                self.rest_state = "sitting_down"
+                self.rest_timer = 0
+                self.rest_heal = 0
+                self.facing = 1
+                self.move_left = False
+                self.move_right = False
+                self._show_notice("Beristirahat... HP dipulihkan")
+
+    def _cancel_rest(self):
+        """Dipanggil saat pemain menekan tombol: berdiri dulu. True kalau sedang duduk."""
+        if self.rest_state is None:
+            return False
+        if self.rest_state != "standing_up":
+            self.rest_state = "standing_up"
+            self.rest_timer = 0
+        self.rest_lock = True
+        return True
+
+    def _update_rest(self, dt):
+        bench = self.rooms[self.current_room].get("bench")
+        if not bench:
+            self.rest_state = None
+            return
+        self.rest_timer += dt
+        seat_x = bench["x"] - 40  # tengah badan (x + 30) pas di dudukan bangku
+
+        if self.rest_state == "sitting_down":
+            self.player_x += (seat_x - self.player_x) * min(1.0, dt * 10)
+            if self.rest_timer >= 0.4:
+                self.player_x = seat_x
+                self.rest_state = "seated"
+                self.rest_timer = 0
+        elif self.rest_state == "seated":
+            self.player_x = seat_x
+            self.rest_heal += dt
+            if self.rest_heal >= 0.5 and self.masks < self.MAX_MASKS:
+                self.rest_heal = 0
+                self.masks += 1
+            if self.move_left or self.move_right:
+                self._cancel_rest()
+            elif self.masks >= self.MAX_MASKS and self.rest_timer >= 0.5:
+                self.rest_state = "standing_up"
+                self.rest_timer = 0
+                self.rest_lock = True
+        elif self.rest_state == "standing_up":
+            if self.rest_timer >= 0.35:
+                self.rest_state = None
+                self.rest_lock = True
 
     # ---------------------------------------------------------
     def _update_player_bullets(self, dt):
