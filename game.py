@@ -90,6 +90,7 @@ class DarkKnightGame(SpriteMixin, Widget):
     MELEE_COOLDOWN = 0.24
     MELEE_RANGE = 120      # jangkauan ujung pedang dari tengah badan (setara panjang pedang)
     MELEE_SWING = 0.18     # lama ayunan
+    ENEMY_TURN_TIME = 0.22  # lama animasi musuh balik badan
     GUN_COOLDOWN = 0.42
     GUN_SPEED = 1150
     BULLET_RADIUS = 7
@@ -865,10 +866,14 @@ class DarkKnightGame(SpriteMixin, Widget):
 
             if e["kind"] == "crawler":
                 e["x"] = e["base_x"] + math.sin(e["t"] * 1.1) * 70
+                vx = math.cos(e["t"] * 1.1) * 70 * 1.1
+                self._enemy_face(e, vx, dt)
+                e["walk"] = e.get("walk", 0.0) + dt * abs(vx) / 12.0
 
             elif e["kind"] == "flyer":
                 e["x"] = e["base_x"] + math.sin(e["t"] * 0.7) * 45
                 e["y"] = e["base_y"] + math.sin(e["t"] * 2.0) * 28
+                self._enemy_face(e, math.cos(e["t"] * 0.7) * 45 * 0.7, dt)
 
             elif e["kind"] == "spitter":
                 e["x"] = e["base_x"]
@@ -890,6 +895,21 @@ class DarkKnightGame(SpriteMixin, Widget):
         for e in room["enemies"]:
             if "base_y" not in e:
                 e["base_y"] = e["y"]
+
+    def _enemy_face(self, e, vx, dt):
+        """Hadap sesuai arah jalan; saat putar arah ada animasi balik badan singkat."""
+        if abs(vx) < 1.0:
+            return
+        d = 1 if vx > 0 else -1
+        if "dir" not in e:
+            e["dir"] = e["prev_dir"] = d
+            e["turn"] = 0.0
+        elif d != e["dir"]:
+            e["prev_dir"] = e["dir"]
+            e["dir"] = d
+            e["turn"] = self.ENEMY_TURN_TIME
+        if e.get("turn", 0) > 0:
+            e["turn"] = max(0.0, e["turn"] - dt)
 
     def _update_enemy_bullets(self, dt):
         for b in self.enemy_bullets[:]:

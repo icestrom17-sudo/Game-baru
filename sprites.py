@@ -129,6 +129,17 @@ class SpriteMixin:
     # ---------------------------------------------------------
     # MUSUH & PELURU
     # ---------------------------------------------------------
+    def _enemy_turn_view(self, e, default_dir=1):
+        """Kembalikan (flip, skala_lebar) agar musuh terlihat balik badan dengan mulus."""
+        d = e.get("dir", default_dir)
+        turn = e.get("turn", 0.0)
+        if turn > 0:
+            q = 1.0 - turn / self.ENEMY_TURN_TIME      # 0 -> 1
+            scale = max(0.08, abs(math.cos(q * math.pi)))
+            face = e.get("prev_dir", d) if q < 0.5 else d
+            return face < 0, scale
+        return d < 0, 1.0
+
     def _draw_enemies(self, room):
         if not self._has("crawler_1", "crawler_2", "flyer_1", "flyer_2", "spitter"):
             return self._vec_enemies(room)
@@ -139,16 +150,20 @@ class SpriteMixin:
             y = e["y"]
             if x < -80 or x > self.width + 80:
                 continue
-            flip = self.player_x < e["x"]
             if e["kind"] == "crawler":
-                frame = "crawler_1" if int(e["t"] * 6) % 2 == 0 else "crawler_2"
-                self._blit(frame, x - 24, y - 4, 48, 36, flip)
+                flip, sc = self._enemy_turn_view(e)
+                frame = "crawler_1" if int(e.get("walk", 0) * 0.5) % 2 == 0 else "crawler_2"
+                w = 48 * sc
+                self._blit(frame, x - w / 2, y - 4, w, 36, flip)
             elif e["kind"] == "flyer":
+                flip, sc = self._enemy_turn_view(e)
                 frame = "flyer_1" if int(e["t"] * 9) % 2 == 0 else "flyer_2"
-                self._blit(frame, x - 32, y - 14, 64, 48, flip)
+                w = 64 * sc
+                self._blit(frame, x - w / 2, y - 14, w, 48, flip)
             elif e["kind"] == "spitter":
                 pulse = 1 + 0.04 * math.sin(self.anim_timer * 4)
-                self._blit("spitter", x - 28 * pulse, y - 10, 56 * pulse, 56 * pulse)
+                flip = self.player_x < e["x"]   # penembak diam, menghadap pemain
+                self._blit("spitter", x - 28 * pulse, y - 10, 56 * pulse, 56 * pulse, flip)
 
         self._draw_fx()
 
