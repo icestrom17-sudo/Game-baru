@@ -83,7 +83,7 @@ class DarkKnightGame(SpriteMixin, Widget):
 
     GRAVITY = 1900
     MOVE_SPEED = 300
-    JUMP_POWER = 700
+    JUMP_POWER = 850
     DASH_SPEED = 1100
     DASH_TIME = 0.16
     DASH_COOLDOWN = 0.7
@@ -184,7 +184,7 @@ class DarkKnightGame(SpriteMixin, Widget):
                 "name": "Gerbang Reruntuhan",
                 "w": 1500,
                 "platforms": [
-                    {"x": 500, "y": 220, "w": 180, "h": 22},
+                    {"x": 500, "y": 200, "w": 180, "h": 22},
                     {"x": 900, "y": 320, "w": 160, "h": 22},
                 ],
                 "spikes": [],
@@ -199,8 +199,8 @@ class DarkKnightGame(SpriteMixin, Widget):
                 "name": "Lorong Sunyi",
                 "w": 2000,
                 "platforms": [
-                    {"x": 300, "y": 240, "w": 160, "h": 22},
-                    {"x": 620, "y": 360, "w": 180, "h": 22},
+                    {"x": 300, "y": 200, "w": 160, "h": 22},
+                    {"x": 620, "y": 330, "w": 180, "h": 22},
                     {"x": 1000, "y": 260, "w": 160, "h": 22},
                     {"x": 1400, "y": 380, "w": 200, "h": 22},
                 ],
@@ -233,8 +233,8 @@ class DarkKnightGame(SpriteMixin, Widget):
                 "name": "Kabut Terlarang",
                 "w": 2200,
                 "platforms": [
-                    {"x": 260, "y": 300, "w": 160, "h": 22},
-                    {"x": 560, "y": 400, "w": 160, "h": 22},
+                    {"x": 260, "y": 200, "w": 160, "h": 22},
+                    {"x": 560, "y": 320, "w": 160, "h": 22},
                     {"x": 900, "y": 280, "w": 180, "h": 22},
                     {"x": 1250, "y": 400, "w": 160, "h": 22},
                     {"x": 1600, "y": 300, "w": 200, "h": 22},
@@ -260,8 +260,8 @@ class DarkKnightGame(SpriteMixin, Widget):
                 "name": "Reruntuhan Tua",
                 "w": 2000,
                 "platforms": [
-                    {"x": 300, "y": 260, "w": 160, "h": 22},
-                    {"x": 650, "y": 380, "w": 160, "h": 22},
+                    {"x": 300, "y": 200, "w": 160, "h": 22},
+                    {"x": 650, "y": 320, "w": 160, "h": 22},
                     {"x": 1000, "y": 260, "w": 180, "h": 22},
                     {"x": 1400, "y": 400, "w": 200, "h": 22},
                 ],

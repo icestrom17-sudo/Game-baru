@@ -9,8 +9,10 @@ from kivy.core.image import Image as CoreImage
 from kivy.graphics import Color, Rectangle, Ellipse, Triangle
 
 ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
-_NORM = (0, 0, 1, 0, 1, 1, 0, 1)
-_FLIP = (1, 0, 0, 0, 0, 1, 1, 1)
+# Tekstur Kivy yang dimuat dari file tersimpan "terbalik" secara vertikal,
+# jadi koordinat bawah-kiri gambar adalah v=1 dan atas adalah v=0.
+_NORM = (0, 1, 1, 1, 1, 0, 0, 0)
+_FLIP = (1, 1, 0, 1, 0, 0, 1, 0)
 _SKIP = ("icon", "presplash")
 
 
@@ -53,8 +55,10 @@ class SpriteMixin:
 
     def _tile(self, name, x, y, w, h, u0, u1, v0=0.0, v1=1.0):
         Color(1, 1, 1, 1)
+        # v0/v1 ditulis dengan v=0 di bawah gambar dan v=1 di atas; ubah ke koordinat Kivy
+        b, tp = 1.0 - v0, 1.0 - v1
         Rectangle(texture=self.tex[name], pos=(x, y), size=(w, h),
-                  tex_coords=(u0, v0, u1, v0, u1, v1, u0, v1))
+                  tex_coords=(u0, b, u1, b, u1, tp, u0, tp))
 
     # ---------------------------------------------------------
     # LATAR
