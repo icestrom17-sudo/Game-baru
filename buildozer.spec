@@ -18,6 +18,7 @@ fullscreen = 1
 android.permissions = INTERNET
 android.api = 33
 android.minapi = 24
+android.skip_update = True
 android.build_tools_version = 33.0.0
 
 [buildozer]
