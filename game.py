@@ -88,7 +88,8 @@ class DarkKnightGame(SpriteMixin, Widget):
     DASH_TIME = 0.16
     DASH_COOLDOWN = 0.7
     MELEE_COOLDOWN = 0.24
-    MELEE_RANGE = 62
+    MELEE_RANGE = 120      # jangkauan ujung pedang dari tengah badan (setara panjang pedang)
+    MELEE_SWING = 0.18     # lama ayunan
     GUN_COOLDOWN = 0.42
     GUN_SPEED = 1150
     BULLET_RADIUS = 7
@@ -144,6 +145,8 @@ class DarkKnightGame(SpriteMixin, Widget):
         self.gun_cooldown = 0
         self.gun_flash = 0
         self.player_bullets = []
+        self.melee_hit = set()
+        self.fx = []
 
         # Senjata di tangan: None (disimpan semua), "sword", atau "gun"
         self.weapon_in_hand = None
@@ -456,37 +459,47 @@ class DarkKnightGame(SpriteMixin, Widget):
             return
         self.weapon_in_hand = "sword"
         self.melee_cooldown = self.MELEE_COOLDOWN
-        self.melee_anim = 0.18
+        self.melee_anim = self.MELEE_SWING
+        self.melee_hit = set()
         self._do_melee_hit()
 
     def _do_melee_hit(self):
+        """Dicek tiap frame selama ayunan; jangkauan memanjang mengikuti ayunan pedang.
+        Tiap musuh hanya kena sekali per ayunan."""
         room = self.rooms[self.current_room]
 
+        p = 1 - max(0.0, self.melee_anim) / self.MELEE_SWING
+        p = max(0.0, min(1.0, p))
+        reach = 55 + (self.MELEE_RANGE - 55) * min(1.0, p * 2.0)
+
+        cx = self.player_x + 30
         if self.facing > 0:
-            hit_x1 = self.player_x + 30
-            hit_x2 = self.player_x + 30 + self.MELEE_RANGE
+            hit_x1, hit_x2 = cx - 15, cx + reach
         else:
-            hit_x1 = self.player_x - self.MELEE_RANGE
-            hit_x2 = self.player_x + 30
-        hit_y1 = self.player_y
-        hit_y2 = self.player_y + 90
+            hit_x1, hit_x2 = cx - reach, cx + 15
+        hit_y1 = self.player_y - 10
+        hit_y2 = self.player_y + 115
+        pad = 8  # toleransi supaya yang terlihat kena = benar-benar kena
 
         for e in room["enemies"]:
-            if not e["alive"]:
+            if not e["alive"] or id(e) in self.melee_hit:
                 continue
             ew, eh = e["w"], e["h"]
-            ex1, ex2 = e["x"] - ew / 2, e["x"] + ew / 2
-            ey1, ey2 = e["y"], e["y"] + eh
+            ex1, ex2 = e["x"] - ew / 2 - pad, e["x"] + ew / 2 + pad
+            ey1, ey2 = e["y"] - pad, e["y"] + eh + pad
             if hit_x1 < ex2 and hit_x2 > ex1 and hit_y1 < ey2 and hit_y2 > ey1:
+                self.melee_hit.add(id(e))
                 e["hp"] -= 1
                 if e["hp"] <= 0:
                     e["alive"] = False
+                    self.fx.append({"x": e["x"], "y": e["y"] + eh / 2, "t": 0.0})
 
         if (self.current_room == "arena_bos" and self.boss_hp > 0
-                and self.boss_state == "vulnerable"):
-            bx1, bx2 = self.boss_x, self.boss_x + 100
+                and self.boss_state == "vulnerable" and "boss" not in self.melee_hit):
+            bx1, bx2 = self.boss_x - pad, self.boss_x + 100 + pad
             by1, by2 = self.boss_y, self.boss_y + 140
             if hit_x1 < bx2 and hit_x2 > bx1 and hit_y1 < by2 and hit_y2 > by1:
+                self.melee_hit.add("boss")
                 self.boss_hp = max(0, self.boss_hp - 10)
 
     def ranged_attack(self):
@@ -533,6 +546,7 @@ class DarkKnightGame(SpriteMixin, Widget):
         self.rest_state = None
         self.rest_lock = False
         self.weapon_in_hand = None
+        self.fx = []
         self.status_label.opacity = 0
         self.retry_button.opacity = 0
         self.retry_button.disabled = True
@@ -606,6 +620,7 @@ class DarkKnightGame(SpriteMixin, Widget):
             self.melee_cooldown -= dt
         if self.melee_anim > 0:
             self.melee_anim -= dt
+            self._do_melee_hit()
         if self.gun_cooldown > 0:
             self.gun_cooldown -= dt
         if self.gun_flash > 0:
@@ -819,6 +834,7 @@ class DarkKnightGame(SpriteMixin, Widget):
                     e["hp"] -= 1
                     if e["hp"] <= 0:
                         e["alive"] = False
+                        self.fx.append({"x": e["x"], "y": e["y"] + eh / 2, "t": 0.0})
                     hit = True
                     break
 
@@ -839,6 +855,9 @@ class DarkKnightGame(SpriteMixin, Widget):
     # ---------------------------------------------------------
     def _update_enemies(self, dt):
         room = self.rooms[self.current_room]
+        for f in self.fx:
+            f["t"] += dt
+        self.fx = [f for f in self.fx if f["t"] < 0.3]
         for e in room["enemies"]:
             if not e["alive"]:
                 continue

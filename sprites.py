@@ -150,6 +150,23 @@ class SpriteMixin:
                 pulse = 1 + 0.04 * math.sin(self.anim_timer * 4)
                 self._blit("spitter", x - 28 * pulse, y - 10, 56 * pulse, 56 * pulse)
 
+        self._draw_fx()
+
+    def _draw_fx(self):
+        """Percikan saat musuh mati, supaya jelas pukulannya kena."""
+        for f in getattr(self, "fx", []):
+            k = min(1.0, f["t"] / 0.3)
+            fx = self.w2s(f["x"])
+            Color(1, 0.95, 1, (1 - k) * 0.8)
+            r = 14 + 40 * k
+            Ellipse(pos=(fx - r, f["y"] - r), size=(2 * r, 2 * r))
+            Color(0.8, 0.55, 1, 1 - k)
+            for i in range(8):
+                a = i * math.pi / 4 + 0.3
+                d = 12 + 46 * k
+                s = max(2.0, 9 * (1 - k))
+                Ellipse(pos=(fx + math.cos(a) * d - s / 2, f["y"] + math.sin(a) * d - s / 2), size=(s, s))
+
     def _draw_enemy_bullets(self):
         if not self._has("enemy_bullet"):
             return self._vec_enemy_bullets()
