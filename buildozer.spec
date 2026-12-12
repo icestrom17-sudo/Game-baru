@@ -1,5 +1,5 @@
 [app]
-title = Dark Knight Chronicles
+title = Dark Knight
 package.name = darkknight
 package.domain = org.darkknight
 version = 0.1

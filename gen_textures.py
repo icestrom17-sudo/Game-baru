@@ -1,827 +1,847 @@
 """
-Generator tekstur untuk Dark Knight: Revenge of Light.
-Jalankan:  python gen_textures.py
-Butuh:     pip install pillow numpy
-Hasil:     folder assets/*.png
+Generator tekstur PIXEL ART untuk Dark Knight.
+Jalankan:  python gen_textures.py        (butuh: pip install pillow numpy)
+Hasil:     assets/*.png  (resolusi kecil; game menampilkannya x4 dengan filter 'nearest')
 """
 import os
-import math
 import random
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
-OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "assets")
 os.makedirs(OUT, exist_ok=True)
-random.seed(7)
-np.random.seed(7)
+for f in os.listdir(OUT):
+    if f.endswith(".png"):
+        os.remove(os.path.join(OUT, f))
+
+OL = (16, 12, 24, 255)  # warna garis tepi sprite
+
+
+def C(r, g, b, a=255):
+    return (r, g, b, a)
 
 
 # =================================================================
-# HELPER GAMBAR (supersampling supaya tepi halus)
+# KANVAS PIXEL
 # =================================================================
-class S:
-    """Kanvas: koordinat dalam 'satuan game', digambar besar lalu diperkecil."""
+class Px:
+    def __init__(self, w, h, fill=None):
+        self.w, self.h = w, h
+        self.im = Image.new("RGBA", (w, h), fill or (0, 0, 0, 0))
+        self.d = ImageDraw.Draw(self.im)
 
-    def __init__(self, w, h, k=8, out=2):
-        self.w, self.h, self.k, self.out = w, h, k, out
-        self.im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
-        self.d = ImageDraw.Draw(self.im, "RGBA")
+    def px(self, x, y, c):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.im.putpixel((int(x), int(y)), c)
 
-    def _p(self, pts):
-        return [(x * self.k, y * self.k) for x, y in pts]
+    def rect(self, x0, y0, x1, y1, c):
+        self.d.rectangle([x0, y0, x1, y1], fill=c)
 
-    def poly(self, pts, fill):
-        self.d.polygon(self._p(pts), fill=fill)
+    def line(self, x0, y0, x1, y1, c):
+        self.d.line([x0, y0, x1, y1], fill=c)
 
-    def ell(self, x0, y0, x1, y1, fill):
-        k = self.k
-        self.d.ellipse([x0 * k, y0 * k, x1 * k, y1 * k], fill=fill)
+    def poly(self, pts, c):
+        self.d.polygon(pts, fill=c)
 
-    def rect(self, x0, y0, x1, y1, fill, r=0):
-        k = self.k
-        if r:
-            self.d.rounded_rectangle([x0 * k, y0 * k, x1 * k, y1 * k], radius=r * k, fill=fill)
-        else:
-            self.d.rectangle([x0 * k, y0 * k, x1 * k, y1 * k], fill=fill)
+    def ell(self, x0, y0, x1, y1, c):
+        self.d.ellipse([x0, y0, x1, y1], fill=c)
 
-    def line(self, pts, fill, w=1.0):
-        self.d.line(self._p(pts), fill=fill, width=max(1, int(w * self.k)), joint="curve")
+    def outline(self, col=OL):
+        a = np.array(self.im)
+        al = a[:, :, 3] > 0
+        pad = np.pad(al, 1)
+        near = pad[:-2, 1:-1] | pad[2:, 1:-1] | pad[1:-1, :-2] | pad[1:-1, 2:]
+        edge = near & ~al
+        a[edge] = col
+        self.im = Image.fromarray(a, "RGBA")
+        self.d = ImageDraw.Draw(self.im)
 
-    def glow(self, cx, cy, r, color, a=1.0, power=2.0):
-        k = self.k
-        R = int(r * k)
-        yy, xx = np.ogrid[-R:R, -R:R]
-        dist = np.sqrt(xx * xx + yy * yy) / R
-        al = np.clip(1 - dist, 0, 1) ** power * a
-        patch = np.zeros((2 * R, 2 * R, 4), np.uint8)
-        patch[..., 0], patch[..., 1], patch[..., 2] = color[0], color[1], color[2]
-        patch[..., 3] = (al * 255).astype(np.uint8)
-        layer = Image.new("RGBA", self.im.size, (0, 0, 0, 0))
-        layer.paste(Image.fromarray(patch, "RGBA"), (int(cx * k) - R, int(cy * k) - R))
-        self.im = Image.alpha_composite(self.im, layer)
-        self.d = ImageDraw.Draw(self.im, "RGBA")
-
-    def finish(self, name, rim=None):
-        size = (self.w * self.out, self.h * self.out)
-        im = self.im.resize(size, Image.LANCZOS)
-        if rim:
-            a = im.getchannel("A")
-            dil = a.filter(ImageFilter.MaxFilter(3))
-            ol = Image.new("RGBA", im.size, rim[:3] + (255,))
-            ol.putalpha(dil.point(lambda v: int(v * rim[3] / 255)))
-            im = Image.alpha_composite(ol, im)
-        if not name.endswith(".png"):
-            name += ".png"
-        im.save(os.path.join(OUT, name))
-        return im
+    def save(self, name):
+        self.im.save(os.path.join(OUT, name + ".png"))
 
 
-def add_noise(im, amt):
-    arr = np.array(im).astype(np.int16)
-    n = np.random.randint(-amt, amt + 1, arr.shape[:2])[:, :, None]
-    arr[:, :, :3] += n
-    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
-
-
-def grad_v(w, h, stops):
-    arr = np.zeros((h, w, 4), np.float32)
-    ys = np.linspace(0, 1, h)
-    for c in range(4):
-        arr[:, :, c] = np.interp(ys, [s[0] for s in stops], [s[1][c] for s in stops])[:, None]
-    return Image.fromarray(arr.astype(np.uint8), "RGBA")
-
-
-def lerp(c1, c2, t):
-    return tuple(int(c1[i] + (c2[i] - c1[i]) * t) for i in range(len(c1)))
+def shade(c, k):
+    return (max(0, min(255, int(c[0] * k))), max(0, min(255, int(c[1] * k))),
+            max(0, min(255, int(c[2] * k))), c[3] if len(c) > 3 else 255)
 
 
 # =================================================================
-# PEMAIN  (100 x 130 satuan, badan di tengah x=50, kaki di y=126)
+# MANUSIA (32x32 piksel; badan menghadap kanan; kaki di baris 29)
 # =================================================================
-def player(name, lf=0.0, lb=0.0, bob=0.0, sway=0.0, tuck=False, pose=None):
-    s = S(100, 130)
-    CAPE = (16, 14, 26, 255)
-    CAPE2 = (32, 28, 50, 255)
-    ARM = (34, 36, 54, 255)
-    ARM_L = (74, 82, 112, 255)
-    HOOD = (20, 20, 34, 255)
+PAL = {
+    "aldric": dict(skin=C(232, 190, 150), hair=C(96, 62, 40), armor=C(86, 110, 160), armor2=C(140, 170, 214),
+                   trim=C(230, 190, 80), cape=C(48, 70, 140), boots=C(60, 44, 36), eye=C(30, 24, 40)),
+    "dark": dict(skin=C(40, 36, 52), hair=C(40, 36, 52), armor=C(34, 32, 46), armor2=C(66, 62, 88),
+                 trim=C(170, 32, 44), cape=C(104, 20, 34), boots=C(24, 22, 30), eye=C(255, 56, 56)),
+    "kael": dict(skin=C(236, 196, 156), hair=C(232, 202, 112), armor=C(44, 54, 100), armor2=C(84, 100, 168),
+                 trim=C(226, 186, 76), cape=C(140, 34, 56), boots=C(40, 34, 40), eye=C(30, 24, 40)),
+    "king": dict(skin=C(226, 184, 150), hair=C(220, 220, 226), armor=C(150, 30, 44), armor2=C(220, 220, 226),
+                 trim=C(236, 196, 70), cape=C(120, 20, 36), boots=C(60, 40, 36), eye=C(30, 24, 40)),
+    "morwen": dict(skin=C(200, 214, 196), hair=C(236, 236, 244), armor=C(88, 50, 128), armor2=C(140, 90, 190),
+                   trim=C(120, 230, 190), cape=C(60, 30, 96), boots=C(40, 24, 56), eye=C(120, 255, 200)),
+    "soldier_a": dict(skin=C(220, 180, 140), hair=C(70, 50, 40), armor=C(70, 60, 84), armor2=C(118, 106, 140),
+                      trim=C(200, 60, 70), cape=C(110, 30, 44), boots=C(40, 32, 36), eye=C(30, 24, 40)),
+    "soldier_b": dict(skin=C(220, 180, 140), hair=C(70, 50, 40), armor=C(130, 142, 160), armor2=C(190, 200, 216),
+                      trim=C(70, 100, 190), cape=C(60, 80, 150), boots=C(56, 44, 40), eye=C(30, 24, 40)),
+    "archer": dict(skin=C(220, 180, 140), hair=C(70, 50, 40), armor=C(70, 96, 64), armor2=C(110, 140, 90),
+                   trim=C(150, 110, 60), cape=C(54, 74, 50), boots=C(60, 44, 32), eye=C(30, 24, 40)),
+    "guard": dict(skin=C(210, 170, 130), hair=C(60, 44, 36), armor=C(90, 80, 70), armor2=C(140, 130, 116),
+                  trim=C(180, 150, 80), cape=C(70, 56, 44), boots=C(46, 36, 30), eye=C(30, 24, 40)),
+    "villager1": dict(skin=C(226, 184, 146), hair=C(110, 74, 44), armor=C(122, 90, 60), armor2=C(160, 124, 84),
+                      trim=C(210, 190, 140), cape=C(122, 90, 60), boots=C(60, 44, 32), eye=C(30, 24, 40)),
+    "villager2": dict(skin=C(214, 170, 136), hair=C(200, 200, 206), armor=C(84, 112, 96), armor2=C(120, 150, 128),
+                      trim=C(210, 190, 140), cape=C(84, 112, 96), boots=C(60, 44, 32), eye=C(30, 24, 40)),
+    "general": dict(skin=C(210, 170, 132), hair=C(60, 44, 36), armor=C(96, 104, 124), armor2=C(160, 170, 190),
+                    trim=C(210, 60, 60), cape=C(120, 24, 40), boots=C(50, 40, 40), eye=C(30, 24, 40)),
+}
 
-    # jubah robek
-    s.poly([(48, 58 + bob), (38, 62 + bob), (26 + sway, 96), (14 + sway * 1.4, 120),
-            (24 + sway * 1.2, 112), (28 + sway * 1.2, 126), (37 + sway, 114),
-            (42 + sway * .6, 128), (50, 112), (58, 98), (60, 64 + bob)], CAPE)
-    s.poly([(48, 62 + bob), (40, 66 + bob), (34 + sway * .8, 100), (42 + sway * .6, 112), (52, 96)], CAPE2)
 
-    # kaki
-    if pose == "sit":
-        s.rect(40, 94, 70, 104, (14, 14, 24, 255), r=4)
-        s.rect(58, 100, 68, 124, (14, 14, 24, 255), r=3)
-        s.ell(56, 119, 80, 129, (10, 10, 18, 255))
-        s.rect(42, 92, 78, 104, (22, 22, 36, 255), r=4)
-        s.rect(68, 100, 79, 124, (22, 22, 36, 255), r=3)
-        s.ell(66, 119, 90, 129, (14, 14, 24, 255))
-        s.ell(69, 94, 79, 104, (70, 76, 104, 255))
-    elif pose == "crouch":
-        s.line([(40, 106), (58, 113)], (14, 14, 24, 255), 11)
-        s.line([(58, 113), (54, 124)], (14, 14, 24, 255), 10)
-        s.ell(46, 120, 68, 129, (10, 10, 18, 255))
-        s.line([(46, 106), (66, 113)], (22, 22, 36, 255), 11)
-        s.line([(66, 113), (63, 124)], (22, 22, 36, 255), 10)
-        s.ell(55, 120, 78, 129, (14, 14, 24, 255))
-        s.ell(62, 108, 71, 117, (70, 76, 104, 255))
+def sword_px(p, x0, y0, x1, y1, blade=C(214, 222, 236), edge=C(150, 160, 186), grip=C(110, 76, 44), gold=C(226, 186, 76)):
+    """Pedang dari genggaman (x0,y0) ke ujung (x1,y1)."""
+    p.line(x0, y0, x1, y1, blade)
+    dx, dy = x1 - x0, y1 - y0
+    n = max(abs(dx), abs(dy), 1)
+    ux, uy = dx / n, dy / n
+    p.px(x0 + ux * 2, y0 + uy * 2, edge)
+    # gagang & pelindung
+    p.px(x0, y0, grip)
+    p.px(x0 - ux, y0 - uy, grip)
+    gx, gy = round(x0 + ux * 1), round(y0 + uy * 1)
+    p.px(gx - round(uy), gy + round(ux), gold)
+    p.px(gx + round(uy), gy - round(ux), gold)
+
+
+def human(pal, pose="idle", W=32, H=32, dim=None, helm="none", cape=True, weapon=None, shield=False,
+          back_sword=False, crown=False, beard=False, robe=False, staff=False, bow=False, tabard=False):
+    d = dict(hw=8, hh=8, tw=10, th=10, ll=9, al=8)
+    if dim:
+        d.update(dim)
+    hw, hh, tw, th, ll, al = d["hw"], d["hh"], d["tw"], d["th"], d["ll"], d["al"]
+    p = Px(W, H)
+    cx, g = W // 2, H - 3
+    yl = g - ll + 1
+    yt = yl - th
+    yh = yt - hh
+    S = pal
+
+    # ----- parameter pose -----
+    ux = 0      # geser badan atas (hurt)
+    dy = 0      # turun badan (kneel)
+    lf = lb = 0
+    lift_f = lift_b = 0
+    arm = "down"
+    legs = "stand"
+    if pose == "walk1":
+        lf, lb, lift_b, arm = 2, -2, 2, "swing1"
+    elif pose == "walk2":
+        lf, lb, lift_f, arm = -2, 2, 2, "swing2"
+    elif pose == "jump":
+        legs, arm = "jump", "up"
+    elif pose == "cast":
+        arm = "fwd"
+    elif pose in ("windup", "atk1"):
+        arm = "up_back"
+    elif pose in ("slash", "atk3"):
+        arm = "fwd_down"
+    elif pose == "atk2":
+        arm = "fwd_up"
+    elif pose == "hold":
+        arm = "hold"
+    elif pose == "hurt":
+        ux, arm = -2, "up"
+    elif pose == "sit":
+        legs = "sit"
+    elif pose == "kneel":
+        legs, dy, arm = "kneel", 5, "clasp"
+    elif pose == "aim":
+        arm = "fwd"
+    elif pose == "stab":
+        arm = "fwd"
+    elif pose == "cower":
+        legs, dy, arm = "kneel", 6, "clasp"
+    elif pose == "alert":
+        arm = "up"
+
+    ty = yt + dy
+    hy = yh + dy
+    sx = cx + tw // 2 - 1      # bahu depan
+    bx = cx - tw // 2          # bahu belakang
+
+    # ----- jubah (di belakang) -----
+    if cape and not robe:
+        ctop = ty + 1
+        cbot = g - 3 + (dy // 2)
+        p.poly([(bx + 1 + ux, ctop), (bx - 4 + ux, cbot - 2), (bx - 2 + ux, cbot), (bx - 1 + ux, cbot - 2),
+                (bx + 1 + ux, cbot), (bx + 3 + ux, cbot - 3), (cx + ux, ctop)], S["cape"])
+        p.line(bx - 1 + ux, ctop + 2, bx - 3 + ux, cbot - 3, shade(S["cape"], 0.7))
+
+    # ----- pedang di punggung -----
+    if back_sword:
+        p.line(bx - 3 + ux, ty - 4, cx + 1 + ux, ty + th - 2, C(176, 186, 206))
+        p.px(bx - 3 + ux, ty - 5, C(110, 76, 44))
+        p.px(bx - 4 + ux, ty - 3, C(226, 186, 76))
+        p.px(bx - 2 + ux, ty - 3, C(226, 186, 76))
+
+    # ----- kaki -----
+    def leg(x, top, length, col, boot, lift=0):
+        L = length - lift
+        p.rect(x, top, x + 2, top + L - 1, col)
+        p.rect(x, top + L - 2, x + 3, top + L - 1, boot)
+
+    legc = shade(S["armor"], 0.8)
+    legf = S["armor"]
+    if robe:
+        p.poly([(cx - tw // 2, ty + th - 2), (cx + tw // 2, ty + th - 2), (cx + tw // 2 + 2, g),
+                (cx - tw // 2 - 2, g)], S["armor"])
+        p.line(cx, ty + th, cx, g - 1, shade(S["armor"], 0.75))
+        p.rect(cx - tw // 2 - 2, g - 1, cx + tw // 2 + 2, g, S["armor2"])
+    elif legs == "stand":
+        leg(cx - 4 + lb, yl, ll, legc, S["boots"], lift_b)
+        leg(cx + 1 + lf, yl, ll, legf, S["boots"], lift_f)
+    elif legs == "jump":
+        p.rect(cx - 4, yl, cx - 2, yl + 4, legc)
+        p.rect(cx - 6, yl + 4, cx - 3, yl + 5, S["boots"])
+        p.rect(cx + 1, yl, cx + 3, yl + 3, legf)
+        p.rect(cx + 3, yl + 3, cx + 6, yl + 4, legf)
+        p.rect(cx + 5, yl + 4, cx + 7, yl + 5, S["boots"])
+    elif legs == "sit":
+        p.rect(cx - 5, yl, cx + 6, yl + 2, legc)
+        p.rect(cx + 4, yl + 2, cx + 6, g - 1, legf)
+        p.rect(cx + 4, g - 1, cx + 8, g, S["boots"])
+        p.rect(cx - 5, yl + 3, cx - 3, yl + 3, S["boots"])
+    elif legs == "kneel":
+        p.rect(cx - 5, g - 1, cx + 1, g, S["boots"])
+        p.rect(cx - 1, yl + 2 + dy - 2, cx + 1, g - 1, legc)
+        p.rect(cx + 2, yl + 1 + dy - 2, cx + 5, yl + 3 + dy - 2, legf)
+        p.rect(cx + 4, yl + 3 + dy - 2, cx + 6, g, legf)
+        p.rect(cx + 4, g - 1, cx + 7, g, S["boots"])
+
+    # ----- lengan belakang -----
+    if arm not in ("clasp",):
+        p.rect(bx - 1 + ux, ty + 1, bx + ux, ty + al - 1, shade(S["armor"], 0.7))
+
+    # ----- badan -----
+    if tabard:
+        p.rect(cx - tw // 2 + ux, ty, cx + tw // 2 - 1 + ux, ty + th - 1, S["armor"])
+        p.rect(cx - 2 + ux, ty + 1, cx + 1 + ux, ty + th - 1, S["trim"])
     else:
-        y1 = 112 if tuck else 122
-        s.rect(36 + lb, 98, 46 + lb, y1, (14, 14, 24, 255), r=3)
-        s.ell(33 + lb, y1 - 5, 52 + lb, y1 + 5, (10, 10, 18, 255))
-        s.rect(50 + lf, 98, 61 + lf, y1, (22, 22, 36, 255), r=3)
-        s.ell(48 + lf, y1 - 5, 68 + lf, y1 + 5, (14, 14, 24, 255))
-        s.ell(51 + lf, 104, 60 + lf, 112, (70, 76, 104, 255))
+        p.rect(cx - tw // 2 + ux, ty, cx + tw // 2 - 1 + ux, ty + th - 1, S["armor"])
+        p.rect(cx - tw // 2 + 1 + ux, ty + 1, cx + tw // 2 - 3 + ux, ty + 3, S["armor2"])
+    p.rect(cx - tw // 2 + ux, ty + th - 3, cx + tw // 2 - 1 + ux, ty + th - 3, S["trim"])
+    p.px(cx + ux, ty + th - 3, C(250, 230, 150))
+    p.px(cx - tw // 2 + ux, ty, S["trim"])
+    p.px(cx + tw // 2 - 1 + ux, ty, S["trim"])
 
-    # badan zirah
-    s.rect(33, 58 + bob, 68, 102 + bob, ARM, r=6)
-    s.rect(38, 62 + bob, 62, 82 + bob, (50, 54, 78, 255), r=4)
-    s.line([(50, 63 + bob), (50, 90 + bob)], (90, 100, 135, 160), 0.9)
-    s.rect(33, 92 + bob, 68, 98 + bob, (68, 52, 30, 255))
-    s.rect(46, 91 + bob, 56, 99 + bob, (176, 140, 60, 255), r=1)
+    # ----- kepala -----
+    x0 = cx - hw // 2 + ux
+    x1 = x0 + hw - 1
+    eye = S["eye"]
+    if helm == "none":
+        p.rect(x0, hy, x1, hy + hh - 1, S["skin"])
+        p.rect(x0, hy, x1, hy + 2, S["hair"])
+        p.rect(x0, hy, x0 + 1, hy + hh - 3, S["hair"])
+        p.px(x1 - 2, hy + 4, eye)
+        p.px(x1, hy + 4, eye)
+        if crown:
+            p.rect(x0, hy - 1, x1, hy, S["trim"])
+            for sxp in (x0, cx + ux, x1):
+                p.px(sxp, hy - 2, S["trim"])
+                p.px(sxp, hy - 3, C(250, 230, 150))
+    elif helm == "helm":
+        p.rect(x0, hy, x1, hy + hh - 1, S["armor2"])
+        p.rect(x0, hy + 3, x1, hy + 4, shade(S["armor"], 0.45))
+        p.rect(cx + ux - 1, hy - 3, cx + ux + 1, hy - 1, S["trim"])
+        p.px(x1 - 1, hy + 3, C(240, 220, 160))
+        p.rect(x0, hy + hh - 2, x1, hy + hh - 1, S["armor"])
+    elif helm == "horned":
+        p.rect(x0, hy, x1, hy + hh - 1, S["armor"])
+        p.rect(x0, hy + 1, x1, hy + 1, S["armor2"])
+        p.rect(x1 - 4, hy + 3, x1, hy + 5, C(8, 6, 12))
+        p.px(x1 - 3, hy + 4, eye)
+        p.px(x1 - 1, hy + 4, eye)
+        bone = C(206, 196, 176)
+        p.line(x0, hy + 1, x0 - 2, hy - 4, bone)
+        p.line(x1, hy + 1, x1 + 2, hy - 4, bone)
+        p.px(x0 - 2, hy - 5, shade(bone, 0.8))
+        p.px(x1 + 2, hy - 5, shade(bone, 0.8))
+    elif helm == "hood":
+        p.rect(x0, hy + 1, x1, hy + hh - 1, S["armor"])
+        p.rect(x0 + 1, hy, x1 - 1, hy, S["armor"])
+        p.rect(x1 - 4, hy + 3, x1, hy + hh - 2, C(10, 8, 16))
+        p.px(x1 - 3, hy + 4, eye)
+        p.px(x1 - 1, hy + 4, eye)
+    elif helm == "hat":
+        p.rect(x0, hy + 2, x1, hy + hh - 1, S["skin"])
+        p.rect(x0, hy + 2, x0 + 2, hy + hh + 3, S["hair"])
+        p.px(x1 - 2, hy + 4, eye)
+        p.px(x1, hy + 4, eye)
+        p.rect(x0 - 3, hy + 1, x1 + 3, hy + 2, S["armor"])
+        p.poly([(x0, hy + 1), (x1, hy + 1), (cx + ux + 4, hy - 8), (cx + ux + 2, hy - 9)], S["armor"])
+        p.px(cx + ux + 1, hy + 1, S["trim"])
+    elif helm == "cap":
+        p.rect(x0, hy, x1, hy + hh - 1, S["skin"])
+        p.rect(x0, hy, x1, hy + 2, S["armor"])
+        p.rect(x0, hy, x0 + 1, hy + hh - 3, S["armor"])
+        p.px(x1 - 2, hy + 4, eye)
+        p.px(x1, hy + 4, eye)
+    if beard:
+        p.rect(x0 + 2, hy + hh - 2, x1, hy + hh + 1, S["hair"])
 
-    # bahu berduri
-    s.poly([(28, 64 + bob), (44, 54 + bob), (42, 74 + bob)], ARM_L)
-    s.poly([(56, 60 + bob), (80, 56 + bob), (72, 78 + bob), (60, 76 + bob)], ARM_L)
-    s.poly([(80, 56 + bob), (90, 50 + bob), (78, 66 + bob)], (110, 120, 150, 255))
+    # ----- lengan depan, senjata, perisai -----
+    ax, ay = sx + ux, ty + 1        # bahu depan
+    arm_c = S["armor2"]
+    wpn = weapon
 
-    # lengan depan (pose normal: digambar terpisah sebagai overlay agar bisa ganti senjata)
-    if pose == "sit":
-        s.line([(66, 72), (72, 88)], ARM, 8)
-        s.ell(69, 86, 81, 98, (14, 14, 22, 255))
-    elif pose == "crouch":
-        s.line([(66, 72 + bob), (70, 92 + bob)], ARM, 8)
-        s.ell(66, 90 + bob, 76, 100 + bob, (14, 14, 22, 255))
+    def draw_arm(pts, hand):
+        for (a, b, c2, dd) in pts:
+            p.line(a, b, c2, dd, arm_c)
+            p.line(a + 1, b, c2 + 1, dd, shade(arm_c, 0.8))
+        p.px(hand[0], hand[1], S["skin"] if helm != "horned" else S["armor2"])
+        p.px(hand[0] + 1, hand[1], S["skin"] if helm != "horned" else S["armor2"])
 
-    # tudung
-    s.poly([(44, 6 + bob), (34, 28 + bob), (30, 58 + bob), (46, 68 + bob), (68, 62 + bob), (70, 38 + bob)], HOOD)
-    s.ell(33, 24 + bob, 70, 68 + bob, HOOD)
-    s.line([(44, 7 + bob), (68, 38 + bob), (67, 60 + bob)], (92, 108, 150, 190), 1.0)
-    # wajah kosong + mata menyala
-    s.ell(46, 34 + bob, 70, 62 + bob, (4, 4, 8, 255))
-    s.glow(60, 47 + bob, 8, (110, 210, 255), 0.7)
-    s.ell(55, 44 + bob, 61, 48 + bob, (170, 235, 255, 255))
-    s.ell(63, 44 + bob, 69, 48 + bob, (170, 235, 255, 255))
-    s.finish(name, rim=(110, 140, 195, 150))
+    hand = (ax + 1, ay + al - 2)
+    if arm in ("down", "swing1", "swing2"):
+        off = {"down": 0, "swing1": -1, "swing2": 1}[arm]
+        p.rect(ax + off, ay, ax + off + 1, ay + al - 2, arm_c)
+        hand = (ax + off, ay + al - 1)
+        p.rect(hand[0], hand[1], hand[0] + 1, hand[1], S["skin"] if helm != "horned" else S["armor2"])
+        tip = (hand[0] + 3, hand[1] + 7)
+    elif arm == "up":
+        p.line(ax, ay, ax + 2, ay - 5, arm_c)
+        p.line(ax + 1, ay, ax + 3, ay - 5, shade(arm_c, 0.8))
+        hand = (ax + 2, ay - 6)
+        p.rect(hand[0], hand[1], hand[0] + 1, hand[1] + 1, S["skin"])
+        tip = (hand[0] + 2, hand[1] - 8)
+    elif arm == "fwd":
+        p.rect(ax, ay + 1, ax + al - 3, ay + 2, arm_c)
+        hand = (ax + al - 2, ay + 1)
+        p.rect(hand[0], hand[1], hand[0] + 1, hand[1] + 1, S["skin"] if helm != "horned" else S["armor2"])
+        tip = (hand[0] + 10, hand[1] - 1)
+    elif arm == "fwd_up":
+        p.rect(ax, ay + 1, ax + al - 4, ay + 2, arm_c)
+        hand = (ax + al - 3, ay + 1)
+        p.rect(hand[0], hand[1], hand[0] + 1, hand[1] + 1, S["skin"] if helm != "horned" else S["armor2"])
+        tip = (hand[0] + 8, hand[1] - 8)
+    elif arm == "up_back":
+        p.line(ax, ay, ax - 2, ay - 6, arm_c)
+        p.line(ax + 1, ay, ax - 1, ay - 6, shade(arm_c, 0.8))
+        hand = (ax - 2, ay - 7)
+        p.rect(hand[0], hand[1], hand[0] + 1, hand[1] + 1, S["skin"] if helm != "horned" else S["armor2"])
+        tip = (hand[0] - 3, hand[1] - 9)
+    elif arm == "fwd_down":
+        p.line(ax, ay, ax + 6, ay + 5, arm_c)
+        p.line(ax, ay + 1, ax + 6, ay + 6, shade(arm_c, 0.8))
+        hand = (ax + 6, ay + 5)
+        p.rect(hand[0], hand[1], hand[0] + 1, hand[1] + 1, S["skin"] if helm != "horned" else S["armor2"])
+        tip = (hand[0] + 8, hand[1] + 6)
+    elif arm == "hold":
+        p.line(ax, ay, ax + 4, ay + 3, arm_c)
+        p.line(ax, ay + 1, ax + 4, ay + 4, shade(arm_c, 0.8))
+        hand = (ax + 4, ay + 3)
+        p.rect(hand[0], hand[1], hand[0] + 1, hand[1] + 1, S["skin"] if helm != "horned" else S["armor2"])
+        tip = (hand[0] + 7, hand[1] - 11)
+    elif arm == "clasp":
+        p.rect(ax - 1, ay + 3, ax + 3, ay + 4, arm_c)
+        hand = (ax + 3, ay + 3)
+        p.rect(hand[0], hand[1], hand[0] + 1, hand[1] + 1, S["skin"])
+        tip = hand
 
+    if wpn == "sword":
+        sword_px(p, hand[0] + 1, hand[1], tip[0], tip[1])
+    elif wpn == "greatsword":
+        sword_px(p, hand[0] + 1, hand[1], hand[0] + (tip[0] - hand[0]) * 3 // 2, hand[1] + (tip[1] - hand[1]) * 3 // 2,
+                 blade=C(190, 200, 222))
+    elif wpn == "dagger":
+        sword_px(p, hand[0] + 1, hand[1], hand[0] + 4, hand[1] - 3)
+    if staff:
+        p.line(hand[0] + 1, hand[1] + 6, hand[0] + 1, hand[1] - 14, C(110, 76, 44))
+        p.rect(hand[0] - 1, hand[1] - 18, hand[0] + 3, hand[1] - 14, S["trim"])
+        p.rect(hand[0], hand[1] - 17, hand[0] + 2, hand[1] - 15, C(230, 255, 240))
+    if bow:
+        bx0 = hand[0] + 2
+        for i in range(-8, 9):
+            xx = bx0 + (1 if abs(i) > 4 else 0) + (0 if abs(i) > 2 else 1)
+            p.px(xx, hand[1] + i, C(130, 90, 54))
+        p.line(bx0, hand[1] - 8, bx0 - 1, hand[1] + 8, C(230, 230, 220))
+        if pose == "aim":
+            p.line(bx0 - 6, hand[1], bx0 + 3, hand[1], C(220, 220, 200))
+    if shield:
+        p.rect(ax + 2, ty + 3, ax + 5, ty + 10, S["armor2"])
+        p.rect(ax + 3, ty + 4, ax + 4, ty + 9, S["trim"])
+        p.rect(ax + 2, ty + 3, ax + 5, ty + 3, shade(S["armor2"], 1.2))
 
-def gen_player():
-    player("player_idle", 0, 0, 0, 0)
-    player("player_run1", 9, -9, -1, 7)
-    player("player_run2", -9, 9, -1, 5)
-    player("player_jump", 6, -2, 0, 12, tuck=True)
-    player("player_crouch", bob=10, sway=3, pose="crouch")
-    player("player_sit", pose="sit")
-
-
-# =================================================================
-# PERLENGKAPAN (overlay 200 x 130, pusat badan di x=100 => x sprite + 50)
-# =================================================================
-ARM_C = (34, 36, 54, 255)
-RIM_P = (110, 140, 195, 150)
-GOLD = (214, 172, 64, 255)
-LEATHER = (84, 56, 34, 255)
-
-
-def _blade(s, pts_line, width=5):
-    s.line(pts_line, (196, 204, 222, 255), width)
-    s.line(pts_line, (255, 255, 255, 170), width * 0.28)
-
-
-def arm_down():
-    s = S(200, 130)
-    s.line([(116, 72), (123, 92)], ARM_C, 8)
-    s.ell(119, 90, 128, 99, (14, 14, 22, 255))
-    s.finish("arm_down", rim=RIM_P)
-
-
-def arm_gun():
-    s = S(200, 130)
-    s.line([(116, 70), (134, 74)], ARM_C, 8)
-    s.rect(128, 66, 148, 76, (46, 48, 62, 255), r=2)
-    s.rect(144, 67, 152, 72, (30, 32, 44, 255), r=1)
-    s.poly([(130, 76), (138, 76), (136, 88), (129, 88)], (66, 44, 30, 255))
-    s.line([(130, 67), (148, 67)], (140, 150, 180, 230), 0.9)
-    s.ell(125, 70, 138, 83, (14, 14, 22, 255))
-    s.finish("arm_gun", rim=RIM_P)
-
-
-def sword_back():
-    s = S(200, 130)
-    # pedang di punggung: gagang & pelindung mengintip di balik bahu belakang
-    _blade(s, [(82, 58), (118, 116)], 5)
-    s.line([(76, 34), (81, 56)], LEATHER, 4.2)
-    s.line([(78, 38), (80, 52)], (40, 24, 18, 255), 1.0)
-    s.line([(68, 55), (94, 61)], GOLD, 3.6)
-    s.ell(70, 27, 80, 37, GOLD)
-    s.ell(73, 30, 77, 34, (120, 220, 255, 255))
-    s.finish("sword_back", rim=(60, 70, 100, 150))
-
-
-def holster(name, full):
-    s = S(200, 130)
-    # tali dada
-    s.line([(88, 60), (113, 100)], (70, 48, 30, 255), 3.6)
-    s.line([(88, 60), (113, 100)], (110, 80, 50, 200), 1.0)
-    # kantong pistol di pinggang
-    s.rect(106, 94, 120, 114, LEATHER, r=2)
-    s.rect(106, 94, 120, 98, (112, 80, 50, 255), r=1)
-    s.rect(112, 106, 114, 109, GOLD)
-    if full:
-        s.poly([(107, 95), (118, 95), (115, 85), (106, 88)], (56, 58, 74, 255))
-        s.line([(107, 90), (115, 88)], (150, 160, 190, 220), 0.9)
-    else:
-        s.ell(107, 93, 119, 98, (12, 8, 6, 255))
-    s.finish(name)
-
-
-def sword_held():
-    s = S(40, 130)
-    # pivot tangan di (20, 106)
-    s.glow(20, 40, 22, (130, 200, 255), 0.25)
-    s.poly([(15, 94), (25, 94), (24, 20), (20, 3), (16, 20)], (206, 214, 232, 255))
-    s.poly([(20, 94), (25, 94), (24, 20), (20, 3)], (150, 162, 190, 255))
-    s.line([(20, 88), (20, 12)], (255, 255, 255, 190), 1.1)
-    s.rect(7, 91, 33, 97, GOLD, r=2)
-    s.ell(5, 90, 12, 98, GOLD)
-    s.ell(28, 90, 35, 98, GOLD)
-    s.rect(17, 97, 23, 115, LEATHER, r=1)
-    for yy in (100, 105, 110):
-        s.line([(17, yy), (23, yy + 3)], (40, 24, 18, 255), 1.0)
-    s.ell(15, 114, 25, 124, GOLD)
-    s.ell(18, 117, 22, 121, (120, 220, 255, 255))
-    s.finish("sword_held", rim=(150, 190, 230, 150))
-
-
-# =================================================================
-# MUSUH
-# =================================================================
-def crawler(name, step):
-    s = S(48, 36)
-    leg = (30, 16, 44, 255)
-    for i, lx in enumerate((12, 21, 30, 38)):
-        off = 3 * step * (1 if i % 2 == 0 else -1)
-        s.line([(lx, 24), (lx + off - 3, 32), (lx + off - 5, 34)], leg, 2.2)
-    s.poly([(6, 28), (8, 14), (18, 7), (30, 7), (40, 14), (42, 28)], (92, 44, 128, 255))
-    s.ell(6, 8, 42, 34, (92, 44, 128, 255))
-    s.rect(6, 24, 42, 31, (58, 26, 82, 255), r=3)
-    for sx in (13, 20, 27, 34):
-        s.poly([(sx, 10), (sx + 3, 1), (sx + 6, 10)], (150, 90, 190, 255))
-    s.line([(24, 8), (24, 26)], (60, 26, 84, 255), 1.0)
-    s.line([(14, 12), (16, 25)], (60, 26, 84, 255), 1.0)
-    s.line([(34, 12), (32, 25)], (60, 26, 84, 255), 1.0)
-    s.ell(31, 15, 46, 30, (70, 32, 100, 255))
-    s.glow(40, 21, 7, (255, 70, 70), 0.8)
-    s.ell(36, 18, 41, 23, (255, 120, 110, 255))
-    s.ell(41, 18, 45, 22, (255, 120, 110, 255))
-    s.finish(name, rim=(150, 100, 200, 140))
+    p.outline()
+    return p
 
 
-def flyer(name, wing_up):
-    s = S(64, 48)
-    wc = (120, 165, 245, 120)
-    if wing_up:
-        s.poly([(28, 22), (6, 2), (14, 18), (4, 12), (24, 28)], wc)
-        s.poly([(36, 22), (58, 2), (50, 18), (60, 12), (40, 28)], wc)
-    else:
-        s.poly([(28, 26), (4, 36), (14, 30), (6, 42), (26, 32)], wc)
-        s.poly([(36, 26), (60, 36), (50, 30), (58, 42), (38, 32)], wc)
-    s.line([(32, 18), (24, 8)], (60, 80, 140, 255), 1.2)
-    s.line([(32, 18), (40, 8)], (60, 80, 140, 255), 1.2)
-    s.ell(24, 28, 40, 44, (30, 46, 92, 255))
-    s.ell(20, 16, 44, 36, (48, 72, 130, 255))
-    s.ell(22, 18, 42, 30, (72, 104, 170, 140))
-    s.glow(32, 26, 9, (255, 220, 80), 0.85)
-    s.ell(27, 21, 37, 31, (255, 225, 90, 255))
-    s.ell(30, 23, 34, 29, (60, 30, 10, 255))
-    s.finish(name, rim=(130, 170, 240, 140))
+def lie_from(p):
+    """Putar sprite jadi berbaring (kepala di kiri, badan menempel tanah)."""
+    im = p.im.rotate(90, expand=False)       # kepala ke kiri
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    out.paste(im, (0, 9), im)
+    q = Px(*im.size)
+    q.im = out
+    q.d = ImageDraw.Draw(out)
+    return q
 
 
-def spitter():
-    s = S(56, 56)
-    s.poly([(24, 56), (26, 34), (32, 34), (34, 56)], (40, 70, 52, 255))
-    s.poly([(24, 52), (6, 40), (14, 54)], (46, 86, 62, 255))
-    s.poly([(34, 52), (50, 42), (44, 55)], (46, 86, 62, 255))
-    for ang in range(0, 360, 40):
-        a = math.radians(ang)
-        cx, cy = 28 + math.cos(a) * 20, 26 + math.sin(a) * 19
-        tx, ty = 28 + math.cos(a) * 27, 26 + math.sin(a) * 26
-        px, py = -math.sin(a) * 4, math.cos(a) * 4
-        s.poly([(cx + px, cy + py), (tx, ty), (cx - px, cy - py)], (170, 90, 60, 255))
-    s.ell(8, 6, 48, 46, (112, 42, 32, 255))
-    s.ell(12, 8, 40, 30, (150, 70, 52, 160))
-    for sx, sy in ((14, 30), (40, 28), (20, 14), (36, 12)):
-        s.ell(sx, sy, sx + 5, sy + 5, (80, 28, 24, 255))
-    s.ell(17, 16, 39, 38, (50, 12, 10, 255))
-    s.glow(28, 27, 12, (255, 150, 50), 0.9)
-    s.ell(21, 20, 35, 34, (255, 170, 70, 255))
-    s.ell(24, 23, 32, 31, (255, 240, 170, 255))
-    s.finish("spitter", rim=(190, 100, 70, 140))
-
-
-def bullets():
-    s = S(24, 24)
-    s.glow(12, 12, 12, (255, 220, 90), 0.9)
-    s.ell(6, 6, 18, 18, (255, 240, 150, 255))
-    s.ell(8, 8, 16, 16, (255, 255, 255, 255))
-    s.finish("player_bullet")
-    s = S(28, 28)
-    s.glow(14, 14, 14, (255, 110, 40), 0.9)
-    s.ell(7, 7, 21, 21, (110, 20, 20, 255))
-    s.ell(9, 9, 19, 19, (255, 130, 50, 255))
-    s.ell(11, 11, 17, 17, (255, 230, 150, 255))
-    s.finish("enemy_bullet")
-
-
-def pistol():
-    s = S(40, 20)
-    s.rect(2, 4, 30, 11, (46, 48, 62, 255), r=2)
-    s.rect(28, 5, 39, 9, (30, 32, 44, 255), r=1)
-    s.poly([(6, 10), (16, 10), (13, 19), (5, 19)], (60, 40, 28, 255))
-    s.line([(4, 5), (28, 5)], (130, 140, 170, 220), 1.0)
-    s.rect(18, 10, 22, 14, (20, 20, 28, 255))
-    s.finish("pistol", rim=(110, 120, 150, 150))
-
-
-def slash():
-    N = 256
-    yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
-    r1 = ((xx - 80) / 170) ** 2 + ((yy - 128) / 116) ** 2
-    r2 = ((xx - 50) / 160) ** 2 + ((yy - 128) / 100) ** 2
-    a = np.clip((1 - r1) * 6, 0, 1) * np.clip((r2 - 1) * 6, 0, 1)
-    a *= np.clip(1.15 - np.abs(yy - 128) / 150.0, 0, 1)
-    core = Image.fromarray((a * 255).astype(np.uint8), "L")
-    halo = core.filter(ImageFilter.GaussianBlur(7)).point(lambda v: int(v * 0.8))
-    im = Image.new("RGBA", (N, N), (140, 205, 255, 0))
-    im.putalpha(halo)
-    white = Image.new("RGBA", (N, N), (240, 250, 255, 0))
-    white.putalpha(core)
-    im = Image.alpha_composite(im, white)
-    im.save(os.path.join(OUT, "slash.png"))
+def make_humans():
+    # --- Aldric (kesatria) ---
+    for pose in ("idle", "walk1", "walk2", "jump", "hurt", "sit", "stab"):
+        human(PAL["aldric"], pose, helm="none", back_sword=(pose in ("idle", "walk1", "walk2"))).save(f"aldric_{pose}")
+    lie_from(human(PAL["aldric"], "hurt", helm="none")).save("aldric_lie")
+    human(PAL["aldric"], "hurt", helm="none").save("aldric_hurt")
+    human(PAL["aldric"], "sit", helm="none").save("aldric_chained")
+    # --- Dark Knight ---
+    for pose in ("idle", "walk1", "walk2", "jump", "hold", "atk1", "atk2", "atk3", "cast", "sit", "hurt"):
+        bs = pose in ("idle", "walk1", "walk2", "jump", "cast", "sit", "hurt")
+        wp = "sword" if pose in ("hold", "atk1", "atk2", "atk3") else None
+        human(PAL["dark"], pose, helm="horned", back_sword=bs, weapon=wp).save(f"dark_{pose}")
+    lie_from(human(PAL["dark"], "hurt", helm="horned", back_sword=True)).save("dark_lie")
+    # --- Kael ---
+    human(PAL["kael"], "idle", helm="none").save("kael_idle")
+    human(PAL["kael"], "stab", helm="none", weapon="dagger").save("kael_stab")
+    for pose in ("idle", "walk1", "walk2", "jump", "windup", "slash", "cast", "hurt", "kneel"):
+        wp = "sword" if pose in ("idle", "walk1", "walk2", "jump", "windup", "slash") else None
+        human(PAL["kael"], pose, helm="none", crown=True, weapon=wp).save(f"kaelk_{pose}")
+    human(PAL["kael"], "slash", helm="none", crown=True, weapon="sword").save("kaelk_dash")
+    lie_from(human(PAL["kael"], "hurt", helm="none", crown=True)).save("kaelk_lie")
+    # --- Raja & Morwen ---
+    human(PAL["king"], "idle", helm="none", crown=True, beard=True, robe=True, cape=False).save("king_idle")
+    human(PAL["morwen"], "idle", helm="hat", robe=True, cape=False, staff=True, beard=False).save("morwen_idle")
+    human(PAL["morwen"], "cast", helm="hat", robe=True, cape=False, staff=False).save("morwen_cast")
+    # --- Prajurit ---
+    for nm in ("soldier_a", "soldier_b"):
+        for pose in ("idle", "walk1", "walk2", "windup", "slash", "hurt"):
+            human(PAL[nm], pose, helm="helm", weapon="sword", shield=(pose in ("idle", "walk1", "walk2", "hurt")),
+                  tabard=True).save(f"{nm}_{pose}")
+        lie_from(human(PAL[nm], "hurt", helm="helm", tabard=True)).save(f"{nm}_lie")
+    human(PAL["soldier_a"], "kneel", helm="cap").save("beggar_kneel")
+    lie_from(human(PAL["soldier_a"], "hurt", helm="cap")).save("beggar_lie")
+    human(PAL["soldier_a"], "walk1", helm="cap").save("beggar_run")
+    for pose in ("idle", "aim"):
+        human(PAL["archer"], pose, helm="hood", bow=True).save(f"archer_{pose}")
+    for pose in ("idle", "walk1", "walk2", "alert"):
+        human(PAL["guard"], pose, helm="helm", weapon="sword", cape=False).save(f"guard_{pose}")
+    for nm in ("villager1", "villager2"):
+        for pose in ("idle", "cower"):
+            human(PAL[nm], pose, helm="none", cape=False).save(f"{nm}_{pose}")
+    # --- Jenderal (besar) ---
+    big = dict(hw=10, hh=9, tw=14, th=12, ll=11, al=10)
+    for pose in ("idle", "walk1", "walk2", "windup", "slash", "hurt"):
+        human(PAL["general"], pose, W=48, H=48, dim=big, helm="helm", weapon="greatsword", shield=False).save(f"general_{pose}")
 
 
 # =================================================================
-# BOSS  (180 x 230; badan di x=40..140, dasar jubah y=226)
+# MAKHLUK & EFEK
 # =================================================================
-def boss(name, vulnerable, sword):
-    s = S(180, 230)
-    robe = (24, 16, 34, 255) if not vulnerable else (84, 14, 92, 255)
-    cloak = (40, 10, 54, 255) if not vulnerable else (110, 24, 120, 255)
-    bone = (228, 222, 202, 255)
-    bone_d = (170, 164, 148, 255)
+def make_creatures_fx():
+    for i in range(2):
+        p = Px(16, 16)
+        y = i
+        p.ell(3, 3 + y, 12, 12 + y, C(96, 56, 140))
+        p.rect(3, 9 + y, 12, 13 + y, C(96, 56, 140))
+        for k, xx in enumerate((3, 6, 9, 12)):
+            if (k + i) % 2 == 0:
+                p.rect(xx, 13 + y, xx + 1, 14 + y, C(96, 56, 140))
+        p.ell(4, 4 + y, 9, 8 + y, C(140, 96, 190))
+        p.rect(5, 7 + y, 6, 8 + y, C(255, 70, 90))
+        p.rect(9, 7 + y, 10, 8 + y, C(255, 70, 90))
+        p.outline()
+        p.save(f"shade_{i + 1}")
+    # gelombang gelap (pemain)
+    for i in range(2):
+        p = Px(16, 16)
+        r = 7 + i
+        p.ell(1, 8 - r, 12 + i, 8 + r, C(150, 40, 190))
+        p.ell(-3 + i, 8 - r, 8 + i, 8 + r, (0, 0, 0, 0))
+        for y in range(16):
+            for x in range(16):
+                dist = ((x - 3) ** 2 + (y - 8) ** 2) ** 0.5
+                a = p.im.getpixel((x, y))
+                if a[3] and dist > 7:
+                    p.px(x, y, C(220, 90, 255))
+        p.rect(5, 7, 12, 8, C(255, 220, 255))
+        p.outline(C(40, 8, 60, 255))
+        p.save(f"dark_wave_{i + 1}")
+    # gelombang cahaya (Kael)
+    for i in range(2):
+        p = Px(20, 28)
+        for y in range(28):
+            for x in range(20):
+                dist = (((x - 4) / 15.0) ** 2 + ((y - 14) / 13.0) ** 2) ** 0.5
+                inner = (((x - 1 - i) / 14.0) ** 2 + ((y - 14) / 11.0) ** 2) ** 0.5
+                if dist < 1 and inner > 1:
+                    p.px(x, y, C(230, 250, 255) if dist < 0.9 else C(110, 190, 255))
+        p.outline(C(40, 80, 140, 255))
+        p.save(f"light_wave_{i + 1}")
+    p = Px(16, 4)
+    p.rect(0, 1, 11, 1, C(200, 170, 120))
+    p.rect(12, 0, 14, 2, C(220, 220, 230))
+    p.px(15, 1, C(220, 220, 230))
+    p.rect(0, 0, 1, 0, C(220, 60, 60))
+    p.rect(0, 2, 1, 2, C(220, 60, 60))
+    p.save("arrow")
+    # gelombang tanah jenderal
+    p = Px(16, 10)
+    p.poly([(0, 9), (8, 0), (15, 9)], C(190, 160, 110))
+    p.poly([(4, 9), (8, 3), (11, 9)], C(120, 96, 70))
+    p.outline()
+    p.save("shock")
+    # tebasan
+    for i, (a0, a1) in enumerate(((-70, 20), (-10, 80), (-45, 45))):
+        p = Px(32, 32)
+        import math
+        for ang in range(a0, a1):
+            for rr in (13, 14, 15):
+                x = 6 + rr * math.cos(math.radians(ang))
+                y = 16 + rr * math.sin(math.radians(ang))
+                p.px(round(x), round(y), C(255, 230, 235) if rr == 14 else C(230, 80, 100))
+        p.save(f"slash_{i + 1}")
+    # cincin aura
+    p = Px(32, 32)
+    for ang in range(0, 360, 2):
+        for rr, col in ((14, C(120, 40, 160)), (15, C(220, 120, 255))):
+            p.px(round(16 + rr * math.cos(math.radians(ang))), round(16 + rr * math.sin(math.radians(ang))), col)
+    p.save("aura")
+    # hati
+    for nm, col in (("heart_full", C(220, 40, 70)), ("heart_empty", C(60, 40, 60))):
+        p = Px(9, 8)
+        for (x, y) in ((1, 0), (2, 0), (6, 0), (7, 0)):
+            p.px(x, y, col)
+        p.rect(0, 1, 8, 3, col)
+        p.rect(1, 4, 7, 4, col)
+        p.rect(2, 5, 6, 5, col)
+        p.rect(3, 6, 5, 6, col)
+        p.px(4, 7, col)
+        if nm == "heart_full":
+            p.px(1, 1, C(255, 170, 190))
+            p.px(2, 1, C(255, 170, 190))
+        p.outline()
+        p.save(nm)
 
-    # jubah luar compang-camping
-    s.poly([(90, 62), (38, 106), (20, 196), (32, 226), (48, 212), (60, 228), (76, 214),
-            (90, 228), (104, 214), (120, 228), (132, 212), (148, 226), (160, 196), (142, 106)], cloak)
-    # dalam jubah
-    s.poly([(56, 112), (124, 112), (134, 224), (46, 224)], robe)
-    s.poly([(62, 112), (72, 112), (66, 224), (50, 224)], (255, 255, 255, 14))
-    # rusuk
-    s.ell(66, 118, 114, 186, (6, 4, 10, 255))
-    s.glow(90, 152, 30, (190, 70, 255) if not vulnerable else (255, 220, 90), 0.55)
-    s.line([(90, 120), (90, 184)], bone_d, 2.5)
-    for i in range(5):
-        yy = 126 + i * 11
-        w = 22 - abs(i - 1.5) * 2.5
-        s.line([(90, yy), (90 - w, yy + 4)], bone, 2.6)
-        s.line([(90, yy), (90 + w, yy + 4)], bone, 2.6)
-    # bahu bertulang
-    for side in (-1, 1):
-        cx = 90 + side * 42
-        s.ell(cx - 14, 104, cx + 14, 128, bone_d)
-        s.poly([(cx - 8, 108), (cx + side * 4, 82), (cx + 8, 108)], bone)
-        s.poly([(cx + side * 10, 112), (cx + side * 24, 94), (cx + side * 4, 106)], bone)
-    # lengan kiri (kosong)
-    s.line([(50, 124), (40, 160), (48, 190)], bone_d, 5)
-    s.ell(42, 186, 56, 200, bone)
-    for i in range(4):
-        s.line([(44 + i * 3.5, 196), (43 + i * 3.5, 208)], bone, 1.8)
-    # lengan kanan
-    s.line([(130, 124), (148, 150), (150, 168)], bone_d, 5)
-    s.ell(143, 164, 158, 178, bone)
-    if sword:
-        s.line([(150, 170), (166, 70)], (200, 208, 224, 255), 7)
-        s.line([(150, 170), (166, 70)], (255, 255, 255, 190), 2.0)
-        s.poly([(160, 68), (166, 52), (172, 70)], (220, 226, 240, 255))
-        s.rect(138, 160, 164, 168, (176, 140, 60, 255), r=2)
-    # tengkorak
-    s.glow(90, 92, 34, (200, 60, 70), 0.20)
-    s.ell(62, 64, 118, 116, bone)
-    s.rect(72, 104, 108, 126, bone, r=5)
-    s.rect(72, 104, 108, 126, (0, 0, 0, 0))
-    for tx in range(76, 106, 6):
-        s.line([(tx, 114), (tx, 126)], (90, 84, 70, 255), 1.4)
-    s.line([(76, 120), (104, 120)], (90, 84, 70, 255), 1.4)
-    s.ell(70, 84, 86, 102, (8, 4, 10, 255))
-    s.ell(94, 84, 110, 102, (8, 4, 10, 255))
-    s.glow(78, 93, 11, (255, 40, 40), 0.9)
-    s.glow(102, 93, 11, (255, 40, 40), 0.9)
-    s.ell(74, 89, 82, 97, (255, 90, 80, 255))
-    s.ell(98, 89, 106, 97, (255, 90, 80, 255))
-    s.poly([(90, 100), (85, 110), (95, 110)], (8, 4, 10, 255))
-    s.line([(98, 66), (104, 80), (100, 88)], (110, 104, 88, 200), 1.2)
+
+# =================================================================
+# PROPS
+# =================================================================
+def make_props():
+    # api unggun + batang kayu untuk duduk (32 x 16)
+    for i in range(3):
+        p = Px(32, 16)
+        p.rect(2, 12, 30, 15, C(88, 58, 36))
+        p.rect(2, 12, 30, 12, C(130, 90, 56))
+        p.rect(0, 13, 1, 15, C(60, 40, 28))
+        p.rect(30, 13, 31, 15, C(60, 40, 28))
+        fl = [(2, 5, 7), (4, 7, 9), (3, 6, 8)][i]
+        cxf = 20
+        p.poly([(cxf - 5, 12), (cxf, 12 - fl[2] - 3), (cxf + 5, 12)], C(230, 90, 30))
+        p.poly([(cxf - 3, 12), (cxf + i - 1, 12 - fl[2]), (cxf + 3, 12)], C(250, 170, 50))
+        p.poly([(cxf - 1, 12), (cxf, 12 - fl[2] + 3), (cxf + 1, 12)], C(255, 240, 160))
+        p.outline()
+        p.save(f"campfire_{i + 1}")
+    for i in range(2):
+        p = Px(8, 20)
+        p.rect(3, 6, 4, 19, C(70, 56, 46))
+        p.rect(1, 4, 6, 6, C(110, 90, 70))
+        p.poly([(1, 4), (3 + i, 0), (6, 4)], C(250, 150, 40))
+        p.poly([(2, 4), (3 + i, 1 + i), (5, 4)], C(255, 230, 120))
+        p.outline()
+        p.save(f"torch_{i + 1}")
+    p = Px(16, 40)       # rantai di dinding
+    for y in range(0, 36, 3):
+        p.rect(6 + (y // 3 % 2), y, 8 + (y // 3 % 2), y + 2, C(150, 156, 170))
+    p.rect(2, 34, 13, 38, C(110, 114, 128))
+    p.rect(4, 35, 11, 37, C(60, 60, 72))
+    p.outline()
+    p.save("chain_wall")
+    p = Px(16, 40)
+    for y in range(0, 14, 3):
+        p.rect(6 + (y // 3 % 2), y, 8 + (y // 3 % 2), y + 2, C(150, 156, 170))
+    for y in range(30, 40, 3):
+        p.rect(6 + (y // 3 % 2), y, 8 + (y // 3 % 2), y + 2, C(150, 156, 170))
+    p.outline()
+    p.save("chain_broken")
+    for nm, ang in (("lever_off", -1), ("lever_on", 1)):
+        p = Px(16, 20)
+        p.rect(1, 14, 14, 19, C(96, 100, 116))
+        p.rect(2, 15, 13, 16, C(140, 146, 164))
+        p.line(8, 14, 8 + ang * 5, 3, C(190, 190, 200))
+        p.ell(8 + ang * 5 - 2, 1, 8 + ang * 5 + 2, 5, C(220, 60, 60) if ang < 0 else C(90, 220, 110))
+        p.outline()
+        p.save(nm)
+    # gerbang besi (16 x 48)
+    p = Px(16, 48)
+    p.rect(0, 0, 15, 3, C(90, 94, 108))
+    for x in (1, 5, 9, 13):
+        p.rect(x, 3, x + 1, 47, C(120, 126, 142))
+        p.px(x, 46, C(190, 196, 210))
+    p.rect(0, 14, 15, 15, C(90, 94, 108))
+    p.rect(0, 32, 15, 33, C(90, 94, 108))
+    p.outline()
+    p.save("gate")
+    # jeruji sel (16 x 48) berkarat
+    p = Px(16, 48)
+    for x in (1, 5, 9, 13):
+        p.rect(x, 0, x + 1, 47, C(136, 96, 70))
+        p.px(x, 20, C(176, 120, 80))
+    p.rect(0, 10, 15, 11, C(110, 80, 60))
+    p.rect(0, 36, 15, 37, C(110, 80, 60))
+    p.outline()
+    p.save("bars")
+    # kotak/peti
+    p = Px(16, 16)
+    p.rect(0, 0, 15, 15, C(120, 84, 52))
+    p.rect(1, 1, 14, 14, C(150, 108, 66))
+    p.line(0, 0, 15, 15, C(100, 70, 44))
+    p.line(0, 15, 15, 0, C(100, 70, 44))
+    p.rect(0, 0, 15, 1, C(90, 62, 40))
+    p.rect(0, 14, 15, 15, C(90, 62, 40))
+    p.outline()
+    p.save("crate")
     # mahkota
-    gold = (222, 178, 56, 255)
-    s.rect(64, 62, 116, 74, gold, r=2)
-    for px, h in ((66, 22), (78, 34), (90, 42), (102, 34), (114, 22)):
-        s.poly([(px - 6, 64), (px + 6, 64), (px, 64 - h)], gold)
-    for px in (74, 90, 106):
-        s.ell(px - 3, 64, px + 3, 71, (200, 40, 60, 255))
-    s.finish(name, rim=(120, 70, 150, 150) if not vulnerable else (255, 220, 110, 200))
-
-
-def sword_stuck():
-    s = S(60, 170)
-    s.glow(30, 150, 30, (110, 200, 255), 0.55)
-    s.poly([(24, 58), (36, 58), (34, 150), (30, 162), (26, 150)], (206, 214, 232, 255))
-    s.poly([(30, 58), (36, 58), (34, 150), (30, 162)], (150, 162, 190, 255))
-    s.line([(30, 60), (30, 148)], (255, 255, 255, 200), 1.2)
-    s.rect(6, 46, 54, 58, (190, 148, 60, 255), r=3)
-    s.ell(2, 44, 12, 60, (190, 148, 60, 255))
-    s.ell(48, 44, 58, 60, (190, 148, 60, 255))
-    s.rect(26, 14, 34, 46, (70, 44, 30, 255), r=2)
-    for yy in (20, 28, 36):
-        s.line([(26, yy), (34, yy + 4)], (40, 24, 18, 255), 1.2)
-    s.ell(22, 4, 38, 20, (190, 148, 60, 255))
-    s.ell(27, 9, 33, 15, (120, 220, 255, 255))
-    s.finish("sword_stuck", rim=(150, 190, 230, 150))
-
-
-def throne():
-    s = S(240, 400)
-    # lengkungan gotik di belakang
-    def arch(shrink, col):
-        left, right = [], []
-        for i in range(0, 21):
-            th = i / 20 * math.pi / 2
-            left.append((120 - (100 - shrink) * math.cos(th), 200 - (180 - shrink) * math.sin(th)))
-            right.append((120 + (100 - shrink) * math.cos(th), 200 - (180 - shrink) * math.sin(th)))
-        pts = [(20 + shrink, 396)] + left + right[::-1] + [(220 - shrink, 396)]
-        s.poly(pts, col)
-    arch(0, (22, 18, 32, 255))
-    arch(14, (13, 10, 20, 255))
-    for yy in range(60, 396, 34):
-        s.line([(24, yy), (36, yy)], (34, 28, 48, 255), 1.5)
-        s.line([(204, yy + 12), (216, yy + 12)], (34, 28, 48, 255), 1.5)
-    # sandaran
-    s.rect(62, 150, 178, 340, (34, 28, 46, 255), r=14)
-    s.rect(72, 160, 168, 330, (24, 20, 34, 255), r=10)
-    s.line([(120, 166), (120, 326)], (46, 40, 62, 255), 1.5)
-    # duri atas
-    for i in range(5):
-        px = 76 + i * 22
-        h = 50 if i == 2 else 36
-        s.poly([(px - 9, 156), (px + 9, 156), (px, 156 - h)], (92, 86, 108, 255))
-    # tengkorak hiasan
-    s.ell(104, 112, 136, 146, (210, 204, 188, 255))
-    s.ell(109, 124, 117, 133, (10, 6, 12, 255))
-    s.ell(123, 124, 131, 133, (10, 6, 12, 255))
-    s.glow(113, 128, 7, (255, 60, 60), 0.8)
-    s.glow(127, 128, 7, (255, 60, 60), 0.8)
-    # lengan kursi
-    for x0, x1 in ((34, 60), (180, 206)):
-        s.rect(x0, 296, x1, 346, (42, 36, 56, 255), r=6)
-        s.ell(x0 - 2, 280, x1 + 2, 306, (190, 184, 168, 255))
-    # dudukan & alas
-    s.rect(40, 334, 200, 356, (52, 44, 68, 255), r=4)
-    s.rect(26, 356, 214, 396, (30, 26, 42, 255), r=3)
-    s.rect(26, 356, 214, 362, (64, 56, 84, 255))
-    # nyala ungu di sisi
-    s.glow(30, 300, 22, (170, 70, 240), 0.5)
-    s.glow(210, 300, 22, (170, 70, 240), 0.5)
-    s.finish("throne", rim=(100, 70, 140, 130))
+    p = Px(12, 8)
+    p.rect(0, 4, 11, 7, C(236, 196, 70))
+    for x in (0, 5, 10):
+        p.rect(x, 0, x + 1, 4, C(236, 196, 70))
+    p.px(5, 5, C(220, 50, 70))
+    p.px(1, 5, C(60, 130, 230))
+    p.px(10, 5, C(60, 130, 230))
+    p.outline()
+    p.save("crown")
+    # takhta (24 x 40)
+    p = Px(24, 40)
+    p.rect(3, 4, 20, 39, C(120, 24, 40))
+    p.rect(5, 6, 18, 28, C(160, 36, 56))
+    p.rect(0, 0, 23, 4, C(210, 170, 70))
+    for x in (0, 7, 14, 21):
+        p.rect(x, 0, x + 2, 2, C(236, 200, 90))
+    p.rect(3, 28, 20, 32, C(210, 170, 70))
+    p.rect(0, 22, 4, 36, C(190, 150, 60))
+    p.rect(19, 22, 23, 36, C(190, 150, 60))
+    p.rect(2, 36, 21, 39, C(90, 70, 40))
+    p.outline()
+    p.save("throne")
+    # panji
+    p = Px(12, 28)
+    p.rect(0, 0, 11, 2, C(210, 170, 70))
+    p.rect(1, 3, 10, 22, C(150, 30, 46))
+    p.poly([(1, 22), (10, 22), (5, 27)], C(150, 30, 46))
+    p.rect(4, 7, 7, 14, C(236, 196, 70))
+    p.outline()
+    p.save("banner")
+    # rumah desa (32 x 28)
+    for nm, wall, roof in (("house1", C(96, 70, 56), C(120, 50, 50)), ("house2", C(110, 100, 84), C(70, 70, 100))):
+        p = Px(32, 28)
+        p.rect(3, 12, 28, 27, wall)
+        p.rect(3, 12, 28, 13, shade(wall, 1.2))
+        p.poly([(0, 13), (15, 1), (31, 13)], roof)
+        p.rect(13, 18, 18, 27, C(60, 40, 30))
+        p.rect(6, 16, 9, 20, C(255, 210, 110))
+        p.rect(22, 16, 25, 20, C(255, 210, 110))
+        p.outline()
+        p.save(nm)
+    # gerbang istana (32 x 48)
+    p = Px(32, 48)
+    p.rect(0, 0, 31, 47, C(110, 116, 132))
+    p.rect(0, 0, 31, 3, C(150, 156, 172))
+    for x in (0, 8, 16, 24):
+        p.rect(x, -1, x + 3, 1, C(110, 116, 132))
+    p.ell(4, 10, 27, 60, C(30, 24, 34))
+    p.rect(4, 36, 27, 47, C(30, 24, 34))
+    p.rect(15, 14, 16, 47, C(70, 56, 46))
+    p.outline()
+    p.save("castle_gate")
+    # kotak prasasti Aldric (medali)
+    p = Px(8, 8)
+    p.ell(1, 1, 6, 6, C(236, 196, 70))
+    p.px(3, 3, C(220, 60, 70))
+    p.px(4, 3, C(220, 60, 70))
+    p.outline()
+    p.save("medal")
 
 
 # =================================================================
-# LINGKUNGAN
+# TEMA DUNIA: langit, latar jauh/dekat, lantai, platform
 # =================================================================
-def platform_tile():
-    W, H = 128, 64
-    im = Image.new("RGBA", (W, H), (58, 58, 84, 255))
-    d = ImageDraw.Draw(im)
-    mortar = (30, 30, 48, 255)
-    rows = [(14, 39, 0), (39, 64, 32)]
-    rnd = random.Random(3)
-    for y0, y1, off in rows:
-        xs = [off, off + 64]
-        for bx in xs:
-            shade = rnd.randint(-8, 8)
-            col = (62 + shade, 64 + shade, 92 + shade, 255)
-            d.rectangle([bx % W, y0, (bx % W) + 63, y1], fill=col)
-            d.rectangle([bx % W, y0, (bx % W) + 63, y0 + 2], fill=(col[0] + 14, col[1] + 14, col[2] + 18, 255))
-        # wrap: kalau blok melewati tepi, gambar sisanya
-        if off:
-            d.rectangle([0, y0, off - 1, y1], fill=(60, 62, 90, 255))
-            d.rectangle([0, y0, off - 1, y0 + 2], fill=(76, 78, 108, 255))
-        for bx in xs:
-            d.line([(bx % W, y0), (bx % W, y1)], fill=mortar, width=2)
-        d.line([(0, y0), (W, y0)], fill=mortar, width=2)
-    d.rectangle([0, 0, W, 13], fill=(84, 90, 124, 255))
-    d.rectangle([0, 0, W, 2], fill=(140, 152, 192, 255))
-    # lumut menetes
-    drip = (44, 96, 90, 255)
-    tip = (96, 190, 170, 255)
-    for x in range(0, W, 8):
-        h = rnd.randint(4, 10)
-        d.rectangle([x, 0, x + 5, h], fill=drip)
-        d.rectangle([x + 1, h, x + 4, h + 1], fill=drip)
-        if rnd.random() < 0.5:
-            d.rectangle([x + 1, 0, x + 3, 1], fill=tip)
-    d.line([(0, H - 2), (W, H - 2)], fill=(20, 20, 32, 255), width=2)
-    im = add_noise(im, 6)
-    # gelap ke bawah
-    shade = grad_v(W, H, [(0, (0, 0, 0, 0)), (1, (0, 0, 10, 90))])
-    im = Image.alpha_composite(im, shade)
-    im.save(os.path.join(OUT, "platform.png"))
+THEMES = {
+    "dungeon": dict(sky=((12, 14, 20), (28, 30, 36)), wall=(54, 58, 66), far=(34, 38, 46), near=(22, 24, 30),
+                    floor=(70, 74, 84), floor2=(46, 50, 60), top=(110, 116, 130), plat=(86, 90, 104)),
+    "forest": dict(sky=((6, 10, 22), (18, 34, 48)), wall=(24, 44, 50), far=(20, 40, 46), near=(10, 22, 28),
+                   floor=(52, 44, 40), floor2=(34, 28, 28), top=(52, 110, 74), plat=(70, 56, 44)),
+    "village": dict(sky=((14, 10, 30), (84, 40, 40)), wall=(70, 50, 56), far=(44, 30, 50), near=(26, 18, 34),
+                    floor=(84, 64, 50), floor2=(56, 42, 36), top=(110, 130, 70), plat=(110, 80, 56)),
+    "gate": dict(sky=((8, 10, 28), (40, 40, 80)), wall=(80, 84, 104), far=(40, 44, 70), near=(28, 30, 50),
+                 floor=(96, 98, 114), floor2=(62, 64, 78), top=(140, 144, 162), plat=(110, 114, 134)),
+    "hall": dict(sky=((16, 14, 30), (36, 30, 56)), wall=(70, 62, 86), far=(54, 46, 70), near=(34, 28, 46),
+                 floor=(104, 96, 120), floor2=(66, 58, 80), top=(150, 140, 170), plat=(120, 110, 140)),
+    "throne": dict(sky=((20, 8, 20), (60, 20, 40)), wall=(86, 40, 56), far=(66, 28, 46), near=(40, 16, 30),
+                   floor=(110, 96, 110), floor2=(70, 56, 70), top=(170, 36, 56), plat=(130, 100, 90)),
+    "burn": dict(sky=((40, 8, 8), (240, 120, 40)), wall=(80, 30, 24), far=(90, 30, 20), near=(40, 14, 14),
+                 floor=(60, 40, 40), floor2=(40, 26, 28), top=(200, 80, 30), plat=(90, 60, 50)),
+}
 
 
-def floor_tile():
-    W, H = 128, 256
-    base = grad_v(W, H, [(0, (62, 56, 86, 255)), (0.12, (44, 40, 64, 255)), (1, (16, 14, 28, 255))])
-    d = ImageDraw.Draw(base, "RGBA")
-    rnd = random.Random(11)
-    # batu & kerikil (wrap horizontal)
-    for _ in range(46):
-        x, y = rnd.randint(0, W), rnd.randint(30, H - 4)
-        rw, rh = rnd.randint(8, 26), rnd.randint(5, 14)
-        dark = rnd.random() < 0.6
-        col = (10, 8, 20, 90) if dark else (110, 106, 140, 60)
-        for ox in (-W, 0, W):
-            d.ellipse([x + ox, y, x + ox + rw, y + rh], fill=col)
-    # retakan
-    for _ in range(7):
-        x, y = rnd.randint(0, W), rnd.randint(40, H - 40)
-        pts = [(x, y)]
-        for _ in range(4):
-            x += rnd.randint(-10, 10)
-            y += rnd.randint(6, 16)
-            pts.append((x, y))
-        for ox in (-W, 0, W):
-            d.line([(px + ox, py) for px, py in pts], fill=(8, 6, 16, 200), width=2)
-    # lapisan lumut atas
-    d.rectangle([0, 0, W, 5], fill=(40, 92, 88, 255))
-    d.rectangle([0, 0, W, 1], fill=(120, 210, 190, 255))
-    for x in range(0, W, 4):
-        h = rnd.randint(4, 18)
-        d.rectangle([x, 0, x + 2, h], fill=(36, 84, 80, 255))
-        if rnd.random() < 0.35:
-            d.rectangle([x, h - 1, x + 2, h], fill=(100, 190, 170, 255))
-    d.line([(0, 0), (W, 0)], fill=(150, 230, 210, 255), width=1)
-    base = add_noise(base, 7)
-    base.save(os.path.join(OUT, "floor.png"))
+def vgrad(w, h, c0, c1, bands=8):
+    p = Px(w, h)
+    for y in range(h):
+        t = int(y / h * bands) / max(1, bands - 1)
+        col = tuple(int(c0[i] + (c1[i] - c0[i]) * t) for i in range(3)) + (255,)
+        p.rect(0, y, w - 1, y, col)
+    return p
 
 
-def spikes_tile():
-    s = S(32, 32)
-    s.rect(0, 28, 32, 32, (36, 16, 26, 255))
-    for x0 in (1, 17):
-        s.poly([(x0, 29), (x0 + 7.5, 2), (x0 + 15, 29)], (118, 28, 44, 255))
-        s.poly([(x0, 29), (x0 + 7.5, 2), (x0 + 7.5, 29)], (206, 68, 82, 255))
-        s.line([(x0 + 7.5, 4), (x0 + 7.5, 26)], (255, 170, 170, 130), 0.7)
-    s.finish("spikes", rim=(240, 120, 130, 110))
-    # pastikan ujung kiri/kanan tidak kena rim yang terpotong
-    im = Image.open(os.path.join(OUT, "spikes.png")).convert("RGBA")
-    im.save(os.path.join(OUT, "spikes.png"))
+def wrap(fn, x, *a):
+    for o in (-256, 0, 256):
+        fn(x + o, *a)
 
 
-def door():
-    s = S(64, 192)
-    s.glow(32, 110, 44, (100, 170, 255), 0.45)
-    s.rect(2, 8, 62, 192, (50, 50, 72, 255), r=26)
-    s.rect(6, 12, 58, 192, (34, 34, 52, 255), r=22)
-    steps = 14
-    for i in range(steps):
-        t = i / (steps - 1)
-        c = lerp((40, 80, 160, 255), (190, 230, 255, 255), t)
-        m = 10 + t * 14
-        s.rect(m, 16 + t * 22, 64 - m, 192, c, r=max(2, 20 - t * 14))
-    for i in range(5):
-        yy = 60 + i * 24
-        s.line([(18, yy), (32, yy - 7), (46, yy)], (220, 245, 255, 90), 1.2)
-    s.poly([(26, 6), (38, 6), (32, 18)], (150, 150, 180, 255))
-    for yy in (40, 86, 132):
-        s.rect(2, yy, 8, yy + 8, (84, 86, 116, 255))
-        s.rect(56, yy + 12, 62, yy + 20, (84, 86, 116, 255))
-    s.finish("door", rim=(150, 190, 240, 130))
+def theme_art(name, T):
+    rnd = random.Random(hash(name) & 0xFFFF)
+    # --- langit ---
+    sky = vgrad(4, 64, T["sky"][0], T["sky"][1], bands=7)
+    sky.save(f"sky_{name}")
+    far = Px(256, 128)
+    near = Px(256, 128)
+    fc = T["far"] + (255,)
+    nc = T["near"] + (255,)
+    wc = T["wall"] + (255,)
+
+    if name == "dungeon":
+        far.rect(0, 0, 255, 127, shade(fc, 1.0))
+        for row in range(0, 128, 8):
+            for bx in range(0, 256, 16):
+                off = 8 if (row // 8) % 2 else 0
+                v = rnd.uniform(0.9, 1.15)
+                far.rect(bx + off, row, bx + off + 14, row + 6, shade(wc, v * 0.8))
+        for ax in range(16, 256, 64):
+            far.rect(ax, 30, ax + 22, 127, shade(fc, 0.5))
+            far.ell(ax, 14, ax + 22, 46, shade(fc, 0.5))
+        for bx in range(0, 256, 64):
+            near.rect(bx + 4, 0, bx + 12, 127, nc)
+            near.rect(bx + 2, 0, bx + 14, 6, shade(nc, 1.3))
+            for ch in range(0, 50, 3):
+                near.rect(bx + 40 + (ch // 3 % 2), ch, bx + 41 + (ch // 3 % 2), ch + 1, shade(wc, 1.2))
+    elif name == "forest":
+        for x0 in range(-8, 264, 20):
+            h = rnd.randint(40, 78)
+            for k in range(4):
+                far.poly([(x0 - 10 + k * 2, 100 - k * 14 - 0), (x0 + 10 - k * 2, 100 - k * 14), (x0, 100 - k * 14 - h // 3)], fc)
+        far.rect(0, 100, 255, 127, fc)
+        for x0 in (10, 80, 150, 225):
+            near.rect(x0, 30, x0 + 8, 127, nc)
+            near.poly([(x0 + 4, 40), (x0 - 18, 14), (x0 - 20, 20), (x0 + 3, 48)], nc)
+            near.poly([(x0 + 4, 52), (x0 + 28, 22), (x0 + 30, 28), (x0 + 6, 60)], nc)
+            near.ell(x0 - 26, 0, x0 + 36, 28, shade(nc, 1.15))
+        for x0 in range(0, 256, 8):
+            near.rect(x0, 112 + (x0 // 8 % 3), x0 + 5, 127, shade(nc, 0.85))
+    elif name == "village":
+        for x0 in range(4, 256, 52):
+            hgt = rnd.randint(24, 40)
+            far.rect(x0, 128 - hgt - 8, x0 + 30, 119, fc)
+            far.poly([(x0 - 3, 128 - hgt - 8), (x0 + 15, 128 - hgt - 26), (x0 + 33, 128 - hgt - 8)], shade(fc, 0.8))
+            far.rect(x0 + 6, 128 - hgt, x0 + 10, 128 - hgt + 5, C(255, 190, 90))
+            far.rect(x0 + 20, 128 - hgt + 4, x0 + 24, 128 - hgt + 9, C(255, 190, 90))
+        far.rect(0, 118, 255, 127, fc)
+        for x0 in range(0, 256, 16):
+            near.rect(x0 + 2, 90, x0 + 4, 127, nc)
+            near.rect(x0 + 10, 94, x0 + 12, 127, nc)
+        near.rect(0, 100, 255, 103, nc)
+        near.rect(0, 112, 255, 115, nc)
+    elif name == "gate":
+        for x0 in range(0, 256, 64):
+            far.rect(x0 + 10, 40, x0 + 54, 127, fc)
+            for k in range(5):
+                far.rect(x0 + 10 + k * 10, 34, x0 + 15 + k * 10, 40, fc)
+            far.rect(x0 + 24, 20, x0 + 40, 40, shade(fc, 0.9))
+            far.poly([(x0 + 22, 20), (x0 + 32, 4), (x0 + 42, 20)], shade(fc, 0.8))
+            far.rect(x0 + 30, 58, x0 + 33, 70, C(255, 200, 100))
+        for x0 in range(0, 256, 128):
+            near.rect(x0 + 10, 40, x0 + 22, 127, nc)
+            near.rect(x0 + 6, 36, x0 + 26, 44, shade(nc, 1.3))
+            near.rect(x0 + 70, 60, x0 + 82, 127, nc)
+    elif name in ("hall", "throne"):
+        for x0 in range(0, 256, 64):
+            far.rect(x0, 0, x0 + 63, 127, fc)
+            far.rect(x0 + 18, 20, x0 + 44, 90, C(50, 70, 140) if name == "hall" else C(170, 60, 90))
+            far.poly([(x0 + 18, 20), (x0 + 31, 4), (x0 + 44, 20)], C(50, 70, 140) if name == "hall" else C(170, 60, 90))
+            far.rect(x0 + 30, 6, x0 + 32, 90, shade(fc, 0.8))
+            far.rect(x0 + 18, 54, x0 + 44, 55, shade(fc, 0.8))
+        for x0 in range(0, 256, 128):
+            near.rect(x0 + 8, 0, x0 + 24, 127, nc)
+            near.rect(x0 + 4, 0, x0 + 28, 8, shade(nc, 1.4))
+            near.rect(x0 + 4, 100, x0 + 28, 108, shade(nc, 1.4))
+            near.rect(x0 + 12, 12, x0 + 20, 40, C(150, 30, 46))
+            near.poly([(x0 + 12, 40), (x0 + 20, 40), (x0 + 16, 48)], C(150, 30, 46))
+    elif name == "burn":
+        for x0 in range(0, 256, 64):
+            hgt = rnd.randint(50, 90)
+            far.rect(x0 + 6, 128 - hgt, x0 + 50, 127, fc)
+            for k in range(4):
+                far.rect(x0 + 6 + k * 12, 128 - hgt - 6, x0 + 11 + k * 12, 128 - hgt, fc)
+            far.poly([(x0 + 18, 128 - hgt - 6), (x0 + 28, 128 - hgt - 26), (x0 + 38, 128 - hgt - 6)], shade(fc, 0.8))
+        for x0 in range(0, 256, 22):
+            hf = rnd.randint(14, 36)
+            far.poly([(x0, 127), (x0 + 6, 127 - hf), (x0 + 12, 127)], C(255, 150, 40))
+            far.poly([(x0 + 3, 127), (x0 + 7, 127 - hf // 2), (x0 + 11, 127)], C(255, 230, 110))
+        for x0 in range(0, 256, 64):
+            near.ell(x0, 0, x0 + 90, 30, C(30, 14, 14))
+            near.ell(x0 + 30, 10, x0 + 110, 40, C(40, 18, 16))
+    far.save(f"far_{name}")
+    near.save(f"near_{name}")
+
+    # --- lantai 16 x 32 ---
+    fl = Px(16, 32)
+    base = T["floor"] + (255,)
+    fl.rect(0, 0, 15, 31, base)
+    for y in range(3, 32):
+        for x in range(16):
+            if rnd.random() < 0.18:
+                fl.px(x, y, shade(base, rnd.choice((0.8, 0.7, 1.1))))
+    for y in range(8, 32, 8):
+        fl.rect(0, y, 15, y, shade(base, 0.7))
+    fl.rect(0, 0, 15, 2, T["top"] + (255,))
+    fl.rect(0, 3, 15, 3, shade(T["top"] + (255,), 0.6))
+    fl.save(f"floor_{name}")
+    # --- platform 16 x 8 ---
+    pl = Px(16, 8)
+    pc = T["plat"] + (255,)
+    pl.rect(0, 0, 15, 7, pc)
+    pl.rect(0, 0, 15, 1, shade(pc, 1.35))
+    pl.rect(0, 6, 15, 7, shade(pc, 0.6))
+    pl.rect(7, 2, 7, 5, shade(pc, 0.7))
+    pl.save(f"plat_{name}")
 
 
-def bench():
-    s = S(100, 70)
-    s.glow(82, 22, 30, (255, 190, 90), 0.55)
-    s.rect(10, 42, 70, 54, (96, 98, 126, 255), r=3)
-    s.rect(10, 42, 70, 46, (140, 144, 176, 255), r=2)
-    s.rect(15, 54, 24, 68, (66, 68, 92, 255))
-    s.rect(56, 54, 65, 68, (66, 68, 92, 255))
-    s.ell(12, 40, 30, 46, (60, 130, 110, 255))
-    s.rect(80, 14, 84, 68, (36, 32, 40, 255))
-    s.rect(70, 12, 90, 14, (36, 32, 40, 255))
-    s.rect(78, 16, 86, 32, (50, 40, 30, 255), r=2)
-    s.ell(78, 18, 86, 30, (255, 200, 100, 255))
-    s.ell(80, 20, 84, 28, (255, 245, 200, 255))
-    s.finish("bench", rim=(150, 150, 190, 110))
+def make_scenery():
+    for nm, T in THEMES.items():
+        theme_art(nm, T)
+    # bulan (untuk langit malam)
+    p = Px(24, 24)
+    p.ell(2, 2, 21, 21, C(224, 232, 250))
+    p.ell(5, 6, 9, 10, C(190, 200, 228))
+    p.ell(13, 12, 18, 17, C(190, 200, 228))
+    p.outline(C(120, 140, 200, 255))
+    p.save("moon")
 
 
-def mask_icons():
-    for name, fill, eye in (("mask_full", (235, 242, 255, 255), (10, 10, 20, 255)),
-                            ("mask_empty", (50, 54, 72, 210), (20, 20, 30, 255))):
-        s = S(32, 32)
-        s.poly([(8, 8), (4, 1), (11, 5)], fill)
-        s.poly([(24, 8), (28, 1), (21, 5)], fill)
-        s.poly([(16, 3), (27, 8), (27, 19), (16, 30), (5, 19), (5, 8)], fill)
-        s.poly([(8, 12), (14, 15), (13, 20), (8, 17)], eye)
-        s.poly([(24, 12), (18, 15), (19, 20), (24, 17)], eye)
-        s.line([(16, 20), (16, 27)], eye, 1.0)
-        s.finish(name, rim=(160, 180, 220, 150) if name == "mask_full" else (90, 96, 124, 180))
-
-
-# =================================================================
-# LATAR BELAKANG
-# =================================================================
-def sky():
-    im = grad_v(16, 512, [(0, (4, 4, 14, 255)), (0.5, (14, 12, 38, 255)),
-                          (0.8, (30, 22, 58, 255)), (1, (46, 30, 72, 255))])
-    im.save(os.path.join(OUT, "sky.png"))
-
-
-def moon():
-    s = S(128, 128)
-    s.glow(64, 64, 64, (170, 190, 255), 0.55, power=2.4)
-    s.ell(32, 32, 96, 96, (222, 230, 250, 255))
-    s.ell(36, 34, 94, 92, (238, 244, 255, 255))
-    for cx, cy, r in ((52, 52, 7), (76, 60, 5), (60, 78, 6), (80, 80, 4)):
-        s.ell(cx - r, cy - r, cx + r, cy + r, (190, 200, 228, 255))
-    s.finish("moon")
-
-
-def ridge(W, base, amps, seed):
-    rnd = random.Random(seed)
-    comps = [(k, a, rnd.uniform(0, 6.28)) for k, a in amps]
-    return [base + sum(a * math.sin(2 * math.pi * k * x / W + ph) for k, a, ph in comps)
-            for x in range(W + 1)]
-
-
-def bg_far():
-    s = S(1024, 512, k=2, out=1)
-    far = ridge(1024, 300, [(2, 38), (3, 22), (7, 12), (13, 6)], 1)
-    s.poly([(0, 512)] + [(x, y) for x, y in enumerate(far)] + [(1024, 512)], (34, 32, 72, 255))
-    near = ridge(1024, 340, [(2, 26), (5, 16), (9, 9), (17, 5)], 2)
-
-    def tower(x, w, h):
-        base = near[int(x)] + 10
-        col = (22, 20, 48, 255)
-        s.rect(x - w / 2, base - h, x + w / 2, base, col)
-        for i in range(4):
-            s.rect(x - w / 2 + i * w / 4, base - h - 8, x - w / 2 + i * w / 4 + w / 8, base - h, col)
-        s.poly([(x - w / 2 - 4, base - h * 0.55), (x, base - h - 52), (x + w / 2 + 4, base - h * 0.55)], col)
-        s.rect(x - 3, base - h * 0.7, x + 3, base - h * 0.7 + 12, (255, 190, 90, 255))
-
-    for x, w, h in ((150, 46, 120), (420, 38, 90), (560, 56, 150), (790, 40, 100), (930, 34, 80)):
-        tower(x, w, h)
-    s.poly([(0, 512)] + [(x, y) for x, y in enumerate(near)] + [(1024, 512)], (22, 20, 48, 255))
-    im = s.im.resize((1024, 512), Image.LANCZOS)
-    # kabut tipis di bawah
-    a = np.array(im.getchannel("A")).astype(np.float32) / 255.0
-    ys = np.linspace(0, 1, 512)[:, None]
-    fog_a = np.clip((ys - 0.55) / 0.45, 0, 1) * 0.55 * a
-    fog = np.zeros((512, 1024, 4), np.uint8)
-    fog[..., 0], fog[..., 1], fog[..., 2] = 92, 80, 140
-    fog[..., 3] = (fog_a * 255).astype(np.uint8)
-    im = Image.alpha_composite(im, Image.fromarray(fog, "RGBA"))
-    im.save(os.path.join(OUT, "bg_far.png"))
-
-
-def bg_near():
-    s = S(1024, 512, k=2, out=1)
-    col = (12, 11, 26, 255)
-    rnd = random.Random(5)
-
-    def wrap(fn, x, *a):
-        for ox in (-1024, 0, 1024):
-            fn(x + ox, *a)
-
-    def branch(x, y, ang, ln, depth, w):
-        if depth == 0 or ln < 6:
-            return
-        x2, y2 = x + math.cos(ang) * ln, y - math.sin(ang) * ln
-        s.line([(x, y), (x2, y2)], col, w)
-        for da in (-0.5, 0.45):
-            branch(x2, y2, ang + da + rnd.uniform(-0.2, 0.2), ln * rnd.uniform(0.62, 0.78), depth - 1, w * 0.68)
-
-    def tree(x, base, h):
-        branch(x, base, math.pi / 2 + rnd.uniform(-0.12, 0.12), h * 0.38, 6, 9)
-
-    def pillar(x, base, h, w):
-        top = base - h
-        s.poly([(x - w / 2, base), (x - w / 2, top + 10), (x - w / 4, top), (x + 2, top + 14),
-                (x + w / 2, top - 6), (x + w / 2, base)], col)
-        s.rect(x - w / 2 - 6, base - 12, x + w / 2 + 6, base, col)
-
-    def arch(x, base, w, h):
-        s.rect(x - w / 2, base - h, x - w / 2 + 16, base, col)
-        s.rect(x + w / 2 - 16, base - h + 30, x + w / 2, base, col)
-        s.ell(x - w / 2, base - h - w / 2 + 10, x + w / 2, base - h + w / 2 + 10, col)
-        s.ell(x - w / 2 + 16, base - h - w / 2 + 26, x + w / 2 - 16, base - h + w / 2 + 6, (0, 0, 0, 0))
-
-    ground = ridge(1024, 450, [(3, 14), (7, 9), (16, 5)], 9)
-    for x, h in ((90, 300), (370, 250), (700, 330), (940, 220)):
-        wrap(tree, x, 470, h)
-    for x, h, w in ((250, 190, 40), (560, 150, 46), (840, 210, 38)):
-        wrap(pillar, x, 470, h, w)
-    wrap(arch, 480, 470, 150, 190)
-    s.poly([(0, 512)] + [(x, y) for x, y in enumerate(ground)] + [(1024, 512)], col)
-    im = s.im.resize((1024, 512), Image.LANCZOS)
-    im.save(os.path.join(OUT, "bg_near.png"))
-
-
-# =================================================================
-# ICON & PRESPLASH
-# =================================================================
-def icon():
-    s = S(256, 256, k=4, out=2)
-    bgc = grad_v(256 * 4, 256 * 4, [(0, (8, 8, 24, 255)), (1, (36, 24, 60, 255))])
-    s.im.alpha_composite(bgc)
-    s.d = ImageDraw.Draw(s.im, "RGBA")
-    s.glow(128, 118, 118, (120, 150, 255), 0.45, power=2.2)
-    s.poly([(128, 24), (62, 110), (46, 256), (210, 256), (194, 110)], (14, 14, 26, 255))
-    s.ell(64, 56, 192, 190, (14, 14, 26, 255))
-    s.line([(128, 26), (188, 108), (196, 250)], (96, 112, 160, 200), 3)
-    s.ell(82, 98, 176, 190, (3, 3, 8, 255))
-    s.glow(110, 142, 30, (110, 210, 255), 0.9)
-    s.glow(150, 142, 30, (110, 210, 255), 0.9)
-    s.ell(98, 132, 122, 148, (190, 240, 255, 255))
-    s.ell(138, 132, 162, 148, (190, 240, 255, 255))
-    s.finish("icon.png")
-    Image.open(os.path.join(OUT, "icon.png")).save(os.path.join(OUT, "presplash.png"))
-
-
-def build_preview():
-    names = ["player_idle", "player_run1", "player_run2", "player_jump", "player_crouch", "player_sit",
-             "arm_down", "arm_gun", "sword_back", "holster_full", "holster_empty", "sword_held", "crawler_1", "crawler_2",
-             "flyer_1", "flyer_2", "spitter", "boss_idle", "boss_vuln", "sword_stuck", "slash", "pistol",
-             "player_bullet", "enemy_bullet", "mask_full", "mask_empty", "door", "bench", "spikes", "moon"]
-    W = 1500
-    sheet = grad_v(W, 760, [(0, (8, 8, 22, 255)), (1, (34, 24, 58, 255))])
-    x = y = 10
-    rowh = 0
-    for n in names:
-        im = Image.open(os.path.join(OUT, n + ".png")).convert("RGBA")
-        sc = 1.0
-        if im.height > 300:
-            sc = 300 / im.height
-        im = im.resize((int(im.width * sc), int(im.height * sc)), Image.LANCZOS)
-        if x + im.width > W - 10:
-            x, y, rowh = 10, y + rowh + 10, 0
-        sheet.alpha_composite(im, (x, y))
-        x += im.width + 12
-        rowh = max(rowh, im.height)
-    sheet.save(os.path.join(os.path.dirname(OUT), "_preview_sprites.png"))
-
-    env = grad_v(1024, 900, [(0, (6, 6, 18, 255)), (1, (46, 30, 72, 255))])
-    for i, n in enumerate(("bg_far", "bg_near")):
-        env.alpha_composite(Image.open(os.path.join(OUT, n + ".png")).convert("RGBA").resize((1024, 400)), (0, 20 + i * 220))
-    pt = Image.open(os.path.join(OUT, "platform.png")).convert("RGBA")
-    fl = Image.open(os.path.join(OUT, "floor.png")).convert("RGBA")
-    for i in range(0, 1024, 128):
-        env.alpha_composite(pt, (i, 700))
-        env.alpha_composite(fl.crop((0, 0, 128, 160)), (i, 760))
-    env.save(os.path.join(os.path.dirname(OUT), "_preview_env.png"))
+def make_icon():
+    """Ikon aplikasi & layar pembuka: Dark Knight di depan bulan merah."""
+    bg = vgrad(64, 64, (10, 4, 16), (96, 18, 30), bands=8)
+    bg.ell(34, 6, 58, 30, C(240, 120, 90))
+    bg.ell(38, 10, 54, 26, C(255, 160, 120))
+    kn = human(PAL["dark"], "idle", helm="horned", back_sword=True).im.resize((64, 64), Image.NEAREST)
+    bg.im.alpha_composite(kn, (0, 4))
+    big = bg.im.resize((512, 512), Image.NEAREST)
+    big.save(os.path.join(OUT, "icon.png"))
+    big.save(os.path.join(OUT, "presplash.png"))
 
 
 if __name__ == "__main__":
-    gen_player()
-    arm_down()
-    arm_gun()
-    sword_back()
-    holster("holster_full", True)
-    holster("holster_empty", False)
-    sword_held()
-    crawler("crawler_1", 1)
-    crawler("crawler_2", -1)
-    flyer("flyer_1", True)
-    flyer("flyer_2", False)
-    spitter()
-    bullets()
-    pistol()
-    slash()
-    boss("boss_idle", False, True)
-    boss("boss_vuln", True, False)
-    sword_stuck()
-    throne()
-    platform_tile()
-    floor_tile()
-    spikes_tile()
-    door()
-    bench()
-    mask_icons()
-    sky()
-    moon()
-    bg_far()
-    bg_near()
-    icon()
-    build_preview()
-    print("Selesai ->", OUT)
+    make_humans()
+    make_creatures_fx()
+    make_props()
+    make_scenery()
+    make_icon()
+    print("Selesai:", len(os.listdir(OUT)), "file ->", OUT)

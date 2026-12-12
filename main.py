@@ -46,7 +46,7 @@ ExceptionManager.add_handler(CrashHandler())
 
 class DarkKnightApp(App):
     def build(self):
-        self.title = "Dark Knight: Revenge of Light"
+        self.title = "Dark Knight"
 
         try:
             from game import DarkKnightGame

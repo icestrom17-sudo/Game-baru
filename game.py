@@ -1,19 +1,19 @@
-from kivy.uix.widget import Widget
-from kivy.uix.label import Label
-from kivy.clock import Clock
-from kivy.graphics import Color, Rectangle, RoundedRectangle, Ellipse, Line, Triangle
-from kivy.graphics import PushMatrix, PopMatrix, Rotate
-from kivy.core.window import Window
-from kivy.core.image import Image as CoreImage
-import random
+import copy
 import math
-import os
+import random
 
-from sprites import SpriteMixin
+from kivy.clock import Clock
+from kivy.core.window import Window
+from kivy.graphics import Color, Line, RoundedRectangle
+from kivy.uix.label import Label
+from kivy.uix.widget import Widget
+
+import story
+from render import Renderer
 
 
 # =================================================================
-# TOMBOL PIL (bulat, semi transparan) - pengganti Button bawaan Kivy
+# TOMBOL PIL
 # =================================================================
 class PillButton(Widget):
     def __init__(self, text="", font_size=16, fill=(0.1, 0.11, 0.16, 0.82),
@@ -24,12 +24,18 @@ class PillButton(Widget):
         self.pressed = False
         self.press_callbacks = []
         self.release_callbacks = []
-
         self.label = Label(text=text, font_size=font_size, bold=True, color=text_color)
         self.add_widget(self.label)
-
         self.bind(pos=self._sync, size=self._sync)
         self._sync()
+
+    def set_text(self, text):
+        if self.label.text != text:
+            self.label.text = text
+
+    def show(self, flag):
+        self.opacity = 1 if flag else 0
+        self.disabled = not flag
 
     def _sync(self, *args):
         self.label.pos = self.pos
@@ -45,7 +51,6 @@ class PillButton(Widget):
             else:
                 Color(*self.fill_color)
             RoundedRectangle(pos=self.pos, size=self.size, radius=[self.height / 2])
-
             Color(*self.outline_color)
             Line(rounded_rectangle=(self.x, self.y, self.width, self.height, self.height / 2), width=1.4)
 
@@ -56,6 +61,8 @@ class PillButton(Widget):
         self.release_callbacks.append(cb)
 
     def on_touch_down(self, touch):
+        if self.disabled or self.opacity == 0:
+            return False
         if self.collide_point(*touch.pos):
             touch.grab(self)
             self.pressed = True
@@ -77,1391 +84,1543 @@ class PillButton(Widget):
 
 
 # =================================================================
-# GAME UTAMA
+# GAME
 # =================================================================
-class DarkKnightGame(SpriteMixin, Widget):
-
+class DarkKnightGame(Renderer, Widget):
+    FLOOR = 80
     GRAVITY = 1900
-    MOVE_SPEED = 300
-    JUMP_POWER = 850
-    DASH_SPEED = 1100
-    DASH_TIME = 0.16
-    DASH_COOLDOWN = 0.7
-    MELEE_COOLDOWN = 0.24
-    MELEE_RANGE = 120      # jangkauan ujung pedang dari tengah badan (setara panjang pedang)
-    MELEE_SWING = 0.18     # lama ayunan
-    ENEMY_TURN_TIME = 0.22  # lama animasi musuh balik badan
-    GUN_COOLDOWN = 0.42
-    GUN_SPEED = 1150
-    BULLET_RADIUS = 7
+    SPEED = 280
+    JUMP = 850
+    PW, PH = 40, 88
+    MAX_HP = 5
 
-    LASER_TELEGRAPH_TIME = 0.7
-    LASER_ACTIVE_TIME = 0.45
-    SWORD_TELEGRAPH_TIME = 0.55
-    SWORD_ACTIVE_TIME = 0.25
-    STUCK_CHANCE = 0.55
-    MAX_SWINGS_BEFORE_STUCK = 2
-    VULNERABLE_DURATION = 10.0
-    BOSS_WALK_SPEED = 220
-    BOSS_MAX_HP = 220
-    INVULN_TIME = 1.0
-    FLOOR_Y = 80
-    MAX_MASKS = 5
+    SWORD_CD = 0.34
+    SWORD_TIME = 0.27
+    SWORD_REACH = 100
+    WAVE_CD = 0.55
+    TELE_CD = 1.4
+    TELE_DIST = 230
+    AURA_CD = 9.0
+    AURA_RADIUS = 340
+
+    DIMS = {  # w, h, hp
+        "soldier": (40, 88, 3), "archer": (40, 88, 2), "guard": (40, 88, 999),
+        "shade": (40, 40, 1), "general": (74, 132, 24), "kael": (40, 92, 40),
+    }
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self._init_sprites()
+        self._init_render()
 
-        self.room_order = ["gerbang", "lorong", "istirahat", "kabut", "reruntuhan", "arena_bos"]
-        self.rooms = self._build_rooms()
-        self.current_room = "gerbang"
-
-        self.player_x = 150
-        self.player_y = self.FLOOR_Y
-        self.player_vx = 0
-        self.player_vy = 0
-        self.facing = 1
-        self.is_grounded = True
-        self.masks = self.MAX_MASKS
-        self.invuln_timer = 0
-        self.game_over = False
-        self.victory = False
-
-        self.respawn_room = "gerbang"
-        self.respawn_x = 150
-        self.respawn_y = self.FLOOR_Y
+        self.t = 0.0
+        self.mode = "title"
+        self.flow_idx = 0
+        self.skin = "aldric"
+        self.story = {"spared": False, "kills": 0}
+        self.unlocked = {"sword": False, "wave": False, "tele": False, "aura": False}
 
         self.move_left = False
         self.move_right = False
-        self.state = "idle"
-        self.anim_timer = 0
+        self.dialog = None
+        self.talk_queue = []
+        self.narr = None
+        self.choice = None
+        self.cs = None
+        self.game_over = None
+        self.notice = ""
+        self.notice_t = 0
+        self.checkpoint = None
+        self.room = None
+        self.room_id = None
+        self.cam_x = 0.0
+        self.shake_t = 0.0
+        self.flash_col = None
+        self.flash_t = 0.0
 
-        self.is_dashing = False
-        self.dash_timer = 0
-        self.dash_cooldown = 0
-        self.trail = []
-
-        self.melee_cooldown = 0
-        self.melee_anim = 0
-        self.gun_cooldown = 0
-        self.gun_flash = 0
-        self.player_bullets = []
-        self.melee_hit = set()
-        self.fx = []
-
-        # Senjata di tangan: None (disimpan semua), "sword", atau "gun"
-        self.weapon_in_hand = None
-        # Duduk di bangku: None, "sitting_down", "seated", "standing_up"
+        # nilai awal (dipakai UI sebelum ruangan pertama dimuat)
+        self.px = self.py = 0.0
+        self.pvx = self.pvy = self.kb = 0.0
+        self.facing = 1
+        self.grounded = True
+        self.hp = self.MAX_HP
+        self.invuln = self.hurt_t = self.hold_t = self.cast_t = self.atk_t = 0.0
+        self.sword_cd = self.wave_cd = self.tele_cd = self.aura_cd = 0.0
         self.rest_state = None
-        self.rest_timer = 0
-        self.rest_heal = 0
+        self.rest_t = self.rest_heal = self.walk_t = 0.0
         self.rest_lock = False
-
-        self.enemy_bullets = []
-        self.camera_x = 0
-        self.map_open = False
-
-        self.notice_text = ""
-        self.notice_timer = 0
-
-        # Bintang parallax global
-        self.stars = [
-            (random.uniform(0, 3000), random.uniform(300, 900),
-             random.uniform(0.15, 0.5), random.uniform(2, 4))
-            for _ in range(60)
-        ]
-
-        # Boss (hanya aktif di ruangan arena_bos)
-        self._reset_boss()
+        self.chained = False
+        self.flags = {}
+        self.enemies = []
+        self.npcs = []
+        self.projs = []
+        self.fx = []
+        self.beggar = None
+        self.atk_hit = set()
+        self.credit_text = ""
+        self.after_talk = None
 
         self._build_ui()
-
         Window.bind(on_key_down=self._on_key_down)
         Window.bind(on_key_up=self._on_key_up)
-
         Clock.schedule_interval(self.update, 1 / 60)
 
     # =============================================================
-    # DEFINISI DUNIA / RUANGAN
-    # =============================================================
-    ENEMY_DIMS = {
-        "crawler": (32, 24),
-        "flyer": (28, 20),
-        "spitter": (36, 36),
-    }
-
-    def _build_rooms(self):
-        rooms = {
-            "gerbang": {
-                "name": "Gerbang Reruntuhan",
-                "w": 1500,
-                "platforms": [
-                    {"x": 500, "y": 200, "w": 180, "h": 22},
-                    {"x": 900, "y": 320, "w": 160, "h": 22},
-                ],
-                "spikes": [],
-                "doors": [{"x": 1450, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "lorong", "tx": 120}],
-                "enemies": [
-                    {"kind": "crawler", "base_x": 500, "y": self.FLOOR_Y, "hp": 1, "alive": True, "t": 0},
-                    {"kind": "crawler", "base_x": 1000, "y": self.FLOOR_Y, "hp": 1, "alive": True, "t": 0},
-                ],
-                "bench": None,
-            },
-            "lorong": {
-                "name": "Lorong Sunyi",
-                "w": 2000,
-                "platforms": [
-                    {"x": 300, "y": 200, "w": 160, "h": 22},
-                    {"x": 620, "y": 330, "w": 180, "h": 22},
-                    {"x": 1000, "y": 260, "w": 160, "h": 22},
-                    {"x": 1400, "y": 380, "w": 200, "h": 22},
-                ],
-                "spikes": [{"x": 1150, "y": self.FLOOR_Y, "w": 90, "h": 16}],
-                "doors": [
-                    {"x": 0, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "gerbang", "tx": 1360},
-                    {"x": 1950, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "istirahat", "tx": 120},
-                ],
-                "enemies": [
-                    {"kind": "crawler", "base_x": 300, "y": self.FLOOR_Y, "hp": 1, "alive": True, "t": 0},
-                    {"kind": "flyer", "base_x": 900, "y": 300, "hp": 1, "alive": True, "t": 0},
-                    {"kind": "spitter", "base_x": 1500, "y": self.FLOOR_Y + 40, "hp": 1, "alive": True, "t": 0, "cd": 0},
-                    {"kind": "crawler", "base_x": 1700, "y": self.FLOOR_Y, "hp": 1, "alive": True, "t": 0},
-                ],
-                "bench": None,
-            },
-            "istirahat": {
-                "name": "Tempat Istirahat",
-                "w": 900,
-                "platforms": [],
-                "spikes": [],
-                "doors": [
-                    {"x": 0, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "lorong", "tx": 1860},
-                    {"x": 850, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "kabut", "tx": 120},
-                ],
-                "enemies": [],
-                "bench": {"x": 450, "y": self.FLOOR_Y},
-            },
-            "kabut": {
-                "name": "Kabut Terlarang",
-                "w": 2200,
-                "platforms": [
-                    {"x": 260, "y": 200, "w": 160, "h": 22},
-                    {"x": 560, "y": 320, "w": 160, "h": 22},
-                    {"x": 900, "y": 280, "w": 180, "h": 22},
-                    {"x": 1250, "y": 400, "w": 160, "h": 22},
-                    {"x": 1600, "y": 300, "w": 200, "h": 22},
-                ],
-                "spikes": [
-                    {"x": 600, "y": self.FLOOR_Y, "w": 100, "h": 16},
-                    {"x": 1900, "y": self.FLOOR_Y, "w": 90, "h": 16},
-                ],
-                "doors": [
-                    {"x": 0, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "istirahat", "tx": 760},
-                    {"x": 2150, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "reruntuhan", "tx": 120},
-                ],
-                "enemies": [
-                    {"kind": "flyer", "base_x": 400, "y": 320, "hp": 1, "alive": True, "t": 0},
-                    {"kind": "flyer", "base_x": 1200, "y": 280, "hp": 1, "alive": True, "t": 0},
-                    {"kind": "spitter", "base_x": 800, "y": self.FLOOR_Y + 40, "hp": 1, "alive": True, "t": 0, "cd": 0},
-                    {"kind": "crawler", "base_x": 1700, "y": self.FLOOR_Y, "hp": 1, "alive": True, "t": 0},
-                    {"kind": "crawler", "base_x": 2000, "y": self.FLOOR_Y, "hp": 1, "alive": True, "t": 0},
-                ],
-                "bench": None,
-            },
-            "reruntuhan": {
-                "name": "Reruntuhan Tua",
-                "w": 2000,
-                "platforms": [
-                    {"x": 300, "y": 200, "w": 160, "h": 22},
-                    {"x": 650, "y": 320, "w": 160, "h": 22},
-                    {"x": 1000, "y": 260, "w": 180, "h": 22},
-                    {"x": 1400, "y": 400, "w": 200, "h": 22},
-                ],
-                "spikes": [{"x": 950, "y": self.FLOOR_Y, "w": 110, "h": 16}],
-                "doors": [
-                    {"x": 0, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "kabut", "tx": 2060},
-                    {"x": 1950, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "arena_bos", "tx": 120},
-                ],
-                "enemies": [
-                    {"kind": "crawler", "base_x": 300, "y": self.FLOOR_Y, "hp": 1, "alive": True, "t": 0},
-                    {"kind": "crawler", "base_x": 700, "y": self.FLOOR_Y, "hp": 1, "alive": True, "t": 0},
-                    {"kind": "spitter", "base_x": 1100, "y": self.FLOOR_Y + 40, "hp": 1, "alive": True, "t": 0, "cd": 0},
-                    {"kind": "flyer", "base_x": 1500, "y": 320, "hp": 1, "alive": True, "t": 0},
-                ],
-                "bench": None,
-            },
-            "arena_bos": {
-                "name": "Sarang Akar Iblis",
-                "w": 1400,
-                "platforms": [],
-                "spikes": [],
-                "doors": [{"x": 0, "y": self.FLOOR_Y, "w": 50, "h": 160, "to": "reruntuhan", "tx": 1860}],
-                "enemies": [],
-                "bench": None,
-                "boss": True,
-            },
-        }
-
-        for room in rooms.values():
-            for e in room["enemies"]:
-                e["x"] = e["base_x"]
-                if "base_y" not in e:
-                    e["base_y"] = e["y"]
-                dims = self.ENEMY_DIMS.get(e["kind"], (30, 26))
-                e["w"], e["h"] = dims
-
-        return rooms
-
-    def _reset_boss(self):
-        room = self.rooms["arena_bos"]
-        self.boss_home_x = room["w"] - 220
-        self.boss_x = self.boss_home_x
-        self.boss_y = self.FLOOR_Y
-        self.boss_hp = self.BOSS_MAX_HP
-        self.boss_max_hp = self.BOSS_MAX_HP
-        self.boss_state = "cooldown"
-        self.boss_timer = 1.4
-        self.boss_glow = 0
-        self.boss_flash = 0
-        self.current_attack = None
-        self.sword_target_x = self.player_x
-        self.sword_stuck_x = None
-        self.boss_pulling = False
-        self.swing_count = 0
-
-    # =============================================================
-    # UI (tombol pil)
+    # UI
     # =============================================================
     def _build_ui(self):
-        self.left_button = PillButton(text="<", font_size=34, size_hint=(None, None), size=(110, 110))
-        self.right_button = PillButton(text=">", font_size=34, size_hint=(None, None), size=(110, 110))
-        self.jump_button = PillButton(text="JUMP", font_size=17, size_hint=(None, None), size=(120, 95))
-        self.dash_button = PillButton(text="DASH", font_size=17, size_hint=(None, None), size=(120, 95))
-        self.melee_button = PillButton(text="PEDANG", font_size=16,
-                                        fill=(0.35, 0.1, 0.1, 0.82), size_hint=(None, None), size=(140, 95))
-        self.gun_button = PillButton(text="PISTOL", font_size=16,
-                                      fill=(0.1, 0.2, 0.35, 0.82), size_hint=(None, None), size=(140, 95))
-        self.map_button = PillButton(text="MAP", font_size=15, size_hint=(None, None), size=(100, 60))
-
-        for b in (self.left_button, self.right_button, self.jump_button, self.dash_button,
-                  self.melee_button, self.gun_button, self.map_button):
+        B = PillButton
+        mk = lambda t, fs, w, h, fill=(0.1, 0.11, 0.16, 0.82): B(text=t, font_size=fs, fill=fill, size_hint=(None, None), size=(w, h))
+        self.btn = {
+            "left": mk("<", 34, 110, 110), "right": mk(">", 34, 110, 110),
+            "jump": mk("LOMPAT", 15, 118, 90),
+            "tele": mk("TELEPORT", 13, 118, 90, (0.2, 0.1, 0.35, 0.82)),
+            "aura": mk("AURA", 15, 118, 90, (0.3, 0.08, 0.2, 0.82)),
+            "sword": mk("PEDANG", 16, 138, 92, (0.35, 0.1, 0.1, 0.82)),
+            "wave": mk("GELAP", 16, 138, 92, (0.25, 0.1, 0.35, 0.82)),
+            "act": mk("AKSI", 17, 230, 84, (0.15, 0.3, 0.2, 0.9)),
+            "skip": mk("LEWATI", 13, 110, 50),
+            "start": mk("MULAI", 24, 300, 90, (0.35, 0.1, 0.12, 0.9)),
+            "retry": mk("COBA LAGI", 19, 240, 74, (0.3, 0.1, 0.1, 0.9)),
+            "c1": mk("BUNUH", 20, 230, 84, (0.4, 0.08, 0.08, 0.92)),
+            "c2": mk("AMPUNI", 20, 230, 84, (0.1, 0.25, 0.15, 0.92)),
+            "again": mk("MAIN LAGI", 19, 240, 74),
+        }
+        for b in self.btn.values():
             self.add_widget(b)
+        bt = self.btn
+        bt["left"].on_press(lambda: self.set_move(-1, True))
+        bt["left"].on_release_cb(lambda: self.set_move(-1, False))
+        bt["right"].on_press(lambda: self.set_move(1, True))
+        bt["right"].on_release_cb(lambda: self.set_move(1, False))
+        bt["jump"].on_press(self.jump)
+        bt["tele"].on_press(self.teleport)
+        bt["aura"].on_press(self.aura)
+        bt["sword"].on_press(self.sword)
+        bt["wave"].on_press(self.wave)
+        bt["act"].on_press(self.interact)
+        bt["skip"].on_press(self.skip_cutscene)
+        bt["start"].on_press(self.start_game)
+        bt["retry"].on_press(self.retry)
+        bt["c1"].on_press(lambda: self._choose("kill"))
+        bt["c2"].on_press(lambda: self._choose("spare"))
+        bt["again"].on_press(self.start_game)
 
-        self.left_button.on_press(lambda: self.set_left(True))
-        self.left_button.on_release_cb(lambda: self.set_left(False))
-        self.right_button.on_press(lambda: self.set_right(True))
-        self.right_button.on_release_cb(lambda: self.set_right(False))
-        self.jump_button.on_press(self.jump)
-        self.dash_button.on_press(self.dash)
-        self.melee_button.on_press(self.melee_attack)
-        self.gun_button.on_press(self.ranged_attack)
-        self.map_button.on_press(self.toggle_map)
+        def lab(fs, w=900, h=40, bold=False, color=(1, 1, 1, 1), **kw):
+            lb = Label(text="", font_size=fs, bold=bold, size_hint=(None, None), size=(w, h), color=color, **kw)
+            self.add_widget(lb)
+            return lb
 
-        # Panel label ruangan
-        self.room_label = Label(text="", font_size="18sp", bold=True,
-                                 size_hint=(None, None), size=(400, 30),
-                                 color=(1, 1, 1, 0.9))
-        self.add_widget(self.room_label)
+        self.L = {
+            "goal": lab("15sp", 900, 30, color=(1, 1, 1, 0.9)),
+            "notice": lab("16sp", 900, 34, True, (1, 0.9, 0.5, 1)),
+            "room": lab("14sp", 500, 26, color=(0.8, 0.8, 0.9, 0.8)),
+            "dname": lab("19sp", 400, 34, True, halign="left", valign="middle"),
+            "dtext": lab("19sp", 900, 130, halign="left", valign="top"),
+            "dhint": lab("13sp", 200, 26, color=(1, 1, 1, 0.6), halign="right"),
+            "narr": lab("23sp", 1000, 200, halign="center", valign="middle"),
+            "title": lab("52sp", 1000, 90, True, (1, 0.85, 0.5, 1)),
+            "sub": lab("26sp", 1000, 50, False, (0.9, 0.9, 1, 1)),
+            "status": lab("44sp", 900, 80, True, (0.95, 0.2, 0.2, 1)),
+            "credits": lab("22sp", 900, 420, halign="center", valign="middle"),
+            "bossname": lab("15sp", 500, 26, True, (1, 0.8, 0.8, 1)),
+        }
+        for k in ("dtext", "narr", "credits"):
+            self.L[k].text_size = self.L[k].size
+        for k in ("dname",):
+            self.L[k].text_size = self.L[k].size
+        self.L["dhint"].text_size = self.L["dhint"].size
 
-        self.notice_label = Label(text="", font_size="15sp",
-                                   size_hint=(None, None), size=(500, 30),
-                                   color=(1, 1, 1, 0.85))
-        self.add_widget(self.notice_label)
+    def _layout_ui(self):
+        W, H = self.width, self.height
+        bt = self.btn
+        bt["left"].pos = (20, 20)
+        bt["right"].pos = (145, 20)
+        x = W - 20
+        bt["wave"].pos = (x - 138, 20)
+        bt["sword"].pos = (bt["wave"].x - 14 - 138, 20)
+        row2 = 20 + 92 + 12
+        bt["aura"].pos = (x - 118, row2)
+        bt["tele"].pos = (bt["aura"].x - 12 - 118, row2)
+        bt["jump"].pos = (bt["tele"].x - 12 - 118, row2)
+        bt["act"].pos = (W - 20 - 230, row2 + 90 + 14)
+        bt["skip"].pos = (W - 130, H - 66)
+        bt["start"].pos = (W / 2 - 150, H * 0.30)
+        bt["retry"].pos = (W / 2 - 120, H / 2 - 70)
+        bt["c1"].pos = (W / 2 - 250, H * 0.42)
+        bt["c2"].pos = (W / 2 + 20, H * 0.42)
+        bt["again"].pos = (W / 2 - 120, 60)
 
-        # Overlay status (mati / menang)
-        self.status_label = Label(text="", font_size=38, bold=True,
-                                   size_hint=(None, None), size=(500, 70), opacity=0)
-        self.add_widget(self.status_label)
+        L = self.L
+        L["goal"].pos = (W / 2 - 450, H - 44)
+        L["room"].pos = (W / 2 - 250, H - 70)
+        L["notice"].pos = (W / 2 - 450, H - 110)
+        boxh = 190
+        L["dname"].pos = (80, boxh - 30 + 0)
+        L["dtext"].pos = (80, 28)
+        L["dhint"].pos = (W - 280, 26)
+        L["narr"].pos = (W / 2 - 500, H / 2 - 100)
+        L["title"].pos = (W / 2 - 500, H / 2 + 10)
+        L["sub"].pos = (W / 2 - 500, H / 2 - 50)
+        L["status"].pos = (W / 2 - 450, H / 2 + 10)
+        L["credits"].pos = (W / 2 - 450, H / 2 - 190)
+        L["bossname"].pos = (W / 2 - 250, H - 150)
+        for k in ("dtext", "narr", "credits", "dname", "dhint"):
+            L[k].text_size = L[k].size
 
-        self.retry_button = PillButton(text="COBA LAGI", font_size=18,
-                                        size_hint=(None, None), size=(220, 70), opacity=0)
-        self.retry_button.on_press(self._do_retry)
-        self.add_widget(self.retry_button)
+    def on_size(self, *args):
+        self._layout_ui()
 
-        # Panel peta
-        self.map_close_button = PillButton(text="Tutup Peta", font_size=16,
-                                            size_hint=(None, None), size=(180, 60), opacity=0)
-        self.map_close_button.on_press(self.toggle_map)
-        self.add_widget(self.map_close_button)
+    def _sync_ui(self):
+        bt, L = self.btn, self.L
+        play = self.mode == "play"
+        free = play and not self.dialog and not self.choice and not self.game_over and self.rest_state is None \
+            and not self.chained
+        controls = play and not self.dialog and not self.choice and not self.game_over
+        bt["left"].show(controls)
+        bt["right"].show(controls)
+        bt["jump"].show(free)
+        bt["sword"].show(free and self.unlocked["sword"])
+        bt["wave"].show(free and self.unlocked["wave"])
+        bt["tele"].show(free and self.unlocked["tele"])
+        bt["aura"].show(free and self.unlocked["aura"])
+        for name, cd, mx in (("sword", self.sword_cd, self.SWORD_CD), ("wave", self.wave_cd, self.WAVE_CD),
+                             ("tele", self.tele_cd, self.TELE_CD), ("aura", self.aura_cd, self.AURA_CD)):
+            if bt[name].opacity > 0:
+                bt[name].opacity = 0.45 if cd > 0 else 1.0
+        near = self._near_interact() if controls else None
+        if near and not self.rest_state:
+            bt["act"].show(True)
+            bt["act"].set_text(self._interact_label(near))
+        else:
+            bt["act"].show(False)
+        bt["skip"].show(self.mode == "cutscene")
+        bt["start"].show(self.mode == "title")
+        bt["retry"].show(bool(self.game_over))
+        bt["c1"].show(bool(self.choice))
+        bt["c2"].show(bool(self.choice) and self.choice.get("two", True))
+        if self.choice:
+            bt["c1"].set_text(self.choice["opts"][0])
+            if self.choice.get("two", True):
+                bt["c2"].set_text(self.choice["opts"][1])
+            bt["c1"].pos = (self.width / 2 - 250, self.height * 0.42) if self.choice.get("two", True) \
+                else (self.width / 2 - 115, self.height * 0.42)
+        bt["again"].show(self.mode == "credits")
 
-        self._update_room_label()
-
-    def _update_room_label(self):
-        room = self.rooms[self.current_room]
-        self.room_label.text = room["name"]
-
-    def _show_notice(self, text, dur=2.0):
-        self.notice_text = text
-        self.notice_timer = dur
-
-    def toggle_map(self):
-        self.map_open = not self.map_open
-        opac = 1 if self.map_open else 0
-        self.map_close_button.opacity = opac
-        self.map_close_button.disabled = not self.map_open
+        # label
+        if play and self.room:
+            L["goal"].text = "Tujuan: " + self._current_goal()
+            L["room"].text = self.room["name"]
+        else:
+            L["goal"].text = ""
+            L["room"].text = ""
+        L["notice"].text = self.notice if self.notice_t > 0 else ""
+        d = self.dialog
+        if d:
+            L["dname"].text = d["who"]
+            L["dname"].color = story.NAMES.get(d["who"], (1, 1, 1)) + (1,)
+            L["dtext"].text = d["text"][:int(d["shown"])]
+            L["dhint"].text = "[ketuk]" if int(self.t * 2) % 2 == 0 and d["shown"] >= len(d["text"]) else ""
+        else:
+            L["dname"].text = L["dtext"].text = L["dhint"].text = ""
+        L["narr"].text = self.narr["text"][:int(self.narr["shown"])] if self.narr else ""
+        cs = self.cs
+        if self.mode == "cutscene" and cs and cs.get("title"):
+            L["title"].text, L["sub"].text = cs["title"][0], cs["title"][1]
+        elif self.mode == "title":
+            L["title"].text, L["sub"].text = "DARK KNIGHT", "Kesatria yang Dihianati"
+        else:
+            L["title"].text = L["sub"].text = ""
+        L["status"].text = self.game_over or ""
+        if self.mode == "credits":
+            L["credits"].text = self.credit_text
+        else:
+            L["credits"].text = ""
+        boss = self._boss()
+        L["bossname"].text = boss["name"] if boss and boss["alive"] and not self.dialog else ""
 
     # =============================================================
-    # KEYBOARD
+    # INPUT
     # =============================================================
     def _on_key_down(self, keyboard, keycode, text, modifiers):
-        key = keycode[1]
-        if key in ("left", "a"):
-            self.set_left(True)
-        elif key in ("right", "d"):
-            self.set_right(True)
-        elif key in ("spacebar", "up", "w"):
-            self.jump()
-        elif key in ("x", "j", "enter"):
-            self.melee_attack()
-        elif key in ("c", "v"):
-            self.ranged_attack()
-        elif key in ("shift", "z", "k"):
-            self.dash()
-        elif key == "m":
-            self.toggle_map()
+        k = keycode[1]
+        if k in ("left", "a"):
+            self.set_move(-1, True)
+        elif k in ("right", "d"):
+            self.set_move(1, True)
+        elif k in ("spacebar", "up", "w"):
+            if self.dialog or self.narr or self.mode == "cutscene":
+                self._tap()
+            else:
+                self.jump()
+        elif k in ("enter", "return"):
+            if self.mode == "title":
+                self.start_game()
+            else:
+                self._tap()
+        elif k in ("x", "j"):
+            self.sword()
+        elif k in ("c", "v"):
+            self.wave()
+        elif k in ("z", "k"):
+            self.teleport()
+        elif k == "b":
+            self.aura()
+        elif k == "e":
+            self.interact()
         return True
 
     def _on_key_up(self, keyboard, keycode):
-        key = keycode[1]
-        if key in ("left", "a"):
-            self.move_left = False
-        elif key in ("right", "d"):
-            self.move_right = False
+        k = keycode[1]
+        if k in ("left", "a"):
+            self.set_move(-1, False)
+        elif k in ("right", "d"):
+            self.set_move(1, False)
         return True
 
-    def set_left(self, value):
-        self.move_left = value
-        if value:
-            self.facing = -1
+    def set_move(self, d, v):
+        if d < 0:
+            self.move_left = v
+        else:
+            self.move_right = v
+        if v and self.rest_state is None and not self.chained:
+            self.facing = d
 
-    def set_right(self, value):
-        self.move_right = value
-        if value:
-            self.facing = 1
+    def on_touch_down(self, touch):
+        if self.mode == "cutscene" or self.dialog or self.narr:
+            if super().on_touch_down(touch):
+                return True
+            self._tap()
+            return True
+        if self.mode == "credits" and super().on_touch_down(touch):
+            return True
+        return super().on_touch_down(touch)
+
+    def _tap(self):
+        """Ketuk layar: lanjutkan dialog / narasi."""
+        if self.narr:
+            if self.narr["shown"] < len(self.narr["text"]):
+                self.narr["shown"] = len(self.narr["text"])
+            else:
+                self.narr = None
+                if self.cs and self.cs.get("block") == "narr":
+                    self.cs["block"] = None
+            return
+        if self.dialog:
+            if self.dialog["shown"] < len(self.dialog["text"]):
+                self.dialog["shown"] = len(self.dialog["text"])
+            else:
+                self.dialog = None
+                if self.cs and self.cs.get("block") == "say":
+                    self.cs["block"] = None
+                elif self.talk_queue:
+                    self._next_talk()
+                else:
+                    self._talk_finished()
+            return
+        if self.cs and self.cs.get("block") == "endtext":
+            self.cs["block"] = None
+        elif self.cs and self.cs.get("block") == "title":
+            self.cs["timer"] = 0
+
+    # =============================================================
+    # ALUR CERITA
+    # =============================================================
+    def start_game(self):
+        self.flow_idx = 1
+        self.skin = "aldric"
+        self.story = {"spared": False, "kills": 0}
+        self.unlocked = {"sword": False, "wave": False, "tele": False, "aura": False}
+        self.checkpoint = None
+        self.game_over = None
+        self.dialog = None
+        self.narr = None
+        self.choice = None
+        self.talk_queue = []
+        self._run_flow()
+
+    def _run_flow(self):
+        kind, arg = story.FLOW[self.flow_idx]
+        if kind == "cs":
+            self._start_cutscene(arg)
+        elif kind == "room":
+            self._load_room(arg)
+        elif kind == "credits":
+            self._start_credits()
+        elif kind == "title":
+            self.mode = "title"
+
+    def next_flow(self):
+        self.flow_idx = min(self.flow_idx + 1, len(story.FLOW) - 1)
+        self._run_flow()
+
+    def _start_credits(self):
+        self.mode = "credits"
+        got = not self.story["spared"]
+        txt = story.CREDITS
+        if got:
+            txt += "\n\nPencapaian: TIDAK ADA AMPUN"
+        self.credit_text = txt
+
+    # =============================================================
+    # RUANGAN
+    # =============================================================
+    def _load_room(self, rid, x=None):
+        spec = story.ROOMS[rid]
+        room = copy.deepcopy(spec)
+        self.room_id = rid
+        self.room = room
+        self.mode = "play"
+        room["flags"] = {}
+        self.flags = room["flags"]
+        room.setdefault("platforms", [])
+        room.setdefault("walls", [])
+        room.setdefault("hides", [])
+        room.setdefault("props", [])
+        room.setdefault("triggers", [])
+        room.setdefault("interacts", [])
+        room.setdefault("campfires", [])
+        room.setdefault("npcs", [])
+        for w in room["walls"]:
+            w["open"] = False
+        for t in room["triggers"]:
+            t["done"] = False
+        for i in room["interacts"]:
+            i["count"] = 0
+            i["done"] = False
+        self.enemies = [self._make_enemy(d) for d in room.get("enemies", [])]
+        self.npcs = []
+        for n in room["npcs"]:
+            self.npcs.append({"skin": n["skin"], "x": n["x"], "lines": n["lines"], "spoken": False, "cower": 0.0})
+        self.beggar = None
+        if room.get("beggar"):
+            self.beggar = {"x": room["beggar"]["x"], "state": "kneel", "spoken": False, "vx": 0}
+        self.projs = []
+        self.fx = []
+        for u in spec.get("grant", []):
+            self.unlocked[u] = True
+
+        self.px = x if x is not None else room["start"]
+        self.py = self.FLOOR
+        self.pvx = self.pvy = 0.0
+        self.kb = 0.0
+        self.facing = 1
+        self.grounded = True
+        self.hp = self.MAX_HP
+        self.invuln = 0.0
+        self.hurt_t = 0.0
+        self.sword_cd = self.wave_cd = self.tele_cd = self.aura_cd = 0.0
+        self.atk_t = 0.0
+        self.atk_hit = set()
+        self.cast_t = 0.0
+        self.hold_t = 0.0
+        self.rest_state = None
+        self.rest_t = 0.0
+        self.rest_heal = 0.0
+        self.rest_lock = False
+        self.chained = bool(room.get("chained"))
+        self.move_left = self.move_right = False
+        self.walk_t = 0.0
+        self.game_over = None
+        self.cam_x = max(0, min(self.px - self.width * 0.4, room["w"] - self.width))
+        self.unlock_banner = None
+        if room.get("title"):
+            self._notice(room["title"], 3.0)
+        if room.get("talk_start"):
+            self._talk(room["talk_start"])
+        for cf in room["campfires"]:
+            pass
+
+    def _make_enemy(self, d):
+        w, h, hp = self.DIMS[d["kind"]]
+        e = {"kind": d["kind"], "skin": d.get("skin", ""), "x": float(d["x"]), "y": float(d.get("y", 0) or self.FLOOR),
+             "w": w, "h": h, "hp": hp, "maxhp": hp, "face": -1, "state": "patrol", "t": 0.0, "cd": random.uniform(0.3, 1.2),
+             "fear": 0.0, "flash": 0.0, "alive": True, "walk": 0.0, "group": d.get("group"),
+             "patrol": d.get("patrol", (d["x"] - 100, d["x"] + 100)), "hit": False, "home_x": float(d["x"]),
+             "dir": 1, "death_t": 0.0, "name": "", "phase": 1, "vy": 0.0, "combo": 0}
+        if e["kind"] == "shade":
+            e["y"] = float(d["y"])
+            e["base_y"] = e["y"]
+        if e["kind"] == "general":
+            e["name"] = "JENDERAL"
+            e["state"] = "idle"
+            e["cd"] = 1.2
+        if e["kind"] == "kael":
+            e["name"] = "SIR KAEL"
+            e["state"] = "idle"
+            e["cd"] = 1.5
+            e["face"] = -1
+        return e
+
+    def _boss(self):
+        for e in self.enemies if self.mode == "play" else []:
+            if e["kind"] in ("general", "kael"):
+                return e
+        return None
+
+    # ----------------------------------------------------------------
+    def _cond(self, expr):
+        if expr in (None, "always"):
+            return True
+        if expr == "cleared":
+            return not any(e["alive"] and e["kind"] != "guard" for e in self.enemies)
+        if expr == "choice_done":
+            return bool(self.flags.get("choice_done"))
+        k, _, v = expr.partition(":")
+        if k == "group_dead":
+            return not any(e["alive"] and e.get("group") == v for e in self.enemies)
+        if k == "flag":
+            return bool(self.flags.get(v))
+        if k == "wall_open":
+            return any(w["id"] == v and w["open"] for w in self.room["walls"])
+        return False
+
+    def _current_goal(self):
+        goals = self.room.get("goals", [])
+        for cond, text in goals:
+            if not self._cond(cond):
+                return text
+        return goals[-1][1] if goals else ""
+
+    def _notice(self, text, dur=2.5):
+        self.notice = text
+        self.notice_t = dur
+
+    def _talk(self, lines):
+        self.talk_queue = list(lines)
+        self._next_talk()
+        self.move_left = self.move_right = False
+
+    def _next_talk(self):
+        who, text = self.talk_queue.pop(0)
+        self.dialog = {"who": who, "text": text, "shown": 0.0}
+
+    def _talk_finished(self):
+        if getattr(self, "after_talk", None):
+            fn, self.after_talk = self.after_talk, None
+            fn()
 
     # =============================================================
     # AKSI PEMAIN
     # =============================================================
-    def jump(self):
-        if self.game_over or self.victory or self.map_open:
-            return
-        if self._cancel_rest():
-            return
-        if self.is_grounded and not self.is_dashing:
-            self.player_vy = self.JUMP_POWER
-            self.is_grounded = False
-
-    def melee_attack(self):
-        if self.game_over or self.victory or self.map_open:
-            return
-        if self._cancel_rest():
-            return
-        if self.melee_cooldown > 0 or self.is_dashing:
-            return
-        self.weapon_in_hand = "sword"
-        self.melee_cooldown = self.MELEE_COOLDOWN
-        self.melee_anim = self.MELEE_SWING
-        self.melee_hit = set()
-        self._do_melee_hit()
-
-    def _do_melee_hit(self):
-        """Dicek tiap frame selama ayunan; jangkauan memanjang mengikuti ayunan pedang.
-        Tiap musuh hanya kena sekali per ayunan."""
-        room = self.rooms[self.current_room]
-
-        p = 1 - max(0.0, self.melee_anim) / self.MELEE_SWING
-        p = max(0.0, min(1.0, p))
-        reach = 55 + (self.MELEE_RANGE - 55) * min(1.0, p * 2.0)
-
-        cx = self.player_x + 30
-        if self.facing > 0:
-            hit_x1, hit_x2 = cx - 15, cx + reach
-        else:
-            hit_x1, hit_x2 = cx - reach, cx + 15
-        hit_y1 = self.player_y - 10
-        hit_y2 = self.player_y + 115
-        pad = 8  # toleransi supaya yang terlihat kena = benar-benar kena
-
-        for e in room["enemies"]:
-            if not e["alive"] or id(e) in self.melee_hit:
-                continue
-            ew, eh = e["w"], e["h"]
-            ex1, ex2 = e["x"] - ew / 2 - pad, e["x"] + ew / 2 + pad
-            ey1, ey2 = e["y"] - pad, e["y"] + eh + pad
-            if hit_x1 < ex2 and hit_x2 > ex1 and hit_y1 < ey2 and hit_y2 > ey1:
-                self.melee_hit.add(id(e))
-                e["hp"] -= 1
-                if e["hp"] <= 0:
-                    e["alive"] = False
-                    self.fx.append({"x": e["x"], "y": e["y"] + eh / 2, "t": 0.0})
-
-        if (self.current_room == "arena_bos" and self.boss_hp > 0
-                and self.boss_state == "vulnerable" and "boss" not in self.melee_hit):
-            bx1, bx2 = self.boss_x - pad, self.boss_x + 100 + pad
-            by1, by2 = self.boss_y, self.boss_y + 140
-            if hit_x1 < bx2 and hit_x2 > bx1 and hit_y1 < by2 and hit_y2 > by1:
-                self.melee_hit.add("boss")
-                self.boss_hp = max(0, self.boss_hp - 10)
-
-    def ranged_attack(self):
-        if self.game_over or self.victory or self.map_open:
-            return
-        if self._cancel_rest():
-            return
-        if self.gun_cooldown > 0 or self.is_dashing:
-            return
-        self.weapon_in_hand = "gun"
-        self.gun_cooldown = self.GUN_COOLDOWN
-        self.gun_flash = 0.08
-        self.player_bullets.append({
-            "x": self.player_x + 30 + 52 * self.facing,
-            "y": self.player_y + 54,
-            "vx": self.GUN_SPEED * self.facing
-        })
-
-    def dash(self):
-        if self.game_over or self.victory or self.map_open:
-            return
-        if self._cancel_rest():
-            return
-        if self.dash_cooldown > 0 or self.is_dashing:
-            return
-        self.is_dashing = True
-        self.dash_timer = self.DASH_TIME
-        self.dash_cooldown = self.DASH_COOLDOWN
-        self.invuln_timer = max(self.invuln_timer, self.DASH_TIME + 0.05)
-        self.player_vy = 0
-
-    def _do_retry(self):
-        if not (self.game_over or self.victory):
-            return
-        self.game_over = False
-        self.masks = self.MAX_MASKS
-        self.invuln_timer = self.INVULN_TIME
-        self.current_room = self.respawn_room
-        self.player_x = self.respawn_x
-        self.player_y = self.respawn_y
-        self.player_vx = 0
-        self.player_vy = 0
-        self.enemy_bullets = []
-        self.rest_state = None
-        self.rest_lock = False
-        self.weapon_in_hand = None
-        self.fx = []
-        self.status_label.opacity = 0
-        self.retry_button.opacity = 0
-        self.retry_button.disabled = True
-        self._update_room_label()
-
-        if self.victory:
-            # Main lagi dari awal total
-            self.victory = False
-            self.rooms = self._build_rooms()
-            self._reset_boss()
-            self.current_room = "gerbang"
-            self.player_x = 150
-            self.player_y = self.FLOOR_Y
-            self.respawn_room = "gerbang"
-            self.respawn_x = 150
-            self.respawn_y = self.FLOOR_Y
-            self._update_room_label()
-
-    # =============================================================
-    # UPDATE UTAMA
-    # =============================================================
-    def update(self, dt):
-        self.anim_timer += dt
-
-        if self.notice_timer > 0:
-            self.notice_timer -= dt
-            self.notice_label.text = self.notice_text if self.notice_timer > 0 else ""
-
-        if self.game_over or self.victory:
-            self.status_label.opacity = 1
-            self.retry_button.opacity = 1
-            self.retry_button.disabled = False
-            self._layout_ui()
-            self.draw_game()
-            return
-
-        if self.map_open:
-            self._layout_ui()
-            self.draw_game()
-            return
-
-        self._update_player(dt)
-        self._update_camera()
-        self._update_player_bullets(dt)
-        self._update_enemies(dt)
-        self._update_enemy_bullets(dt)
-        self._check_doors()
-        self._check_bench()
-
-        if self.current_room == "arena_bos":
-            self._update_boss(dt)
-
-        if self.masks <= 0 and not self.game_over:
-            self.game_over = True
-            self.status_label.text = "KAMU MATI"
-            self.status_label.color = (0.9, 0.15, 0.15, 1)
-
-        if self.current_room == "arena_bos" and self.boss_hp <= 0 and not self.victory:
-            self.victory = True
-            self.status_label.text = "AKAR IBLIS TUMBANG!"
-            self.status_label.color = (1, 0.85, 0.3, 1)
-
-        self._layout_ui()
-        self.draw_game()
-
-    # ---------------------------------------------------------
-    def _update_player(self, dt):
-        room = self.rooms[self.current_room]
-
-        if self.melee_cooldown > 0:
-            self.melee_cooldown -= dt
-        if self.melee_anim > 0:
-            self.melee_anim -= dt
-            self._do_melee_hit()
-        if self.gun_cooldown > 0:
-            self.gun_cooldown -= dt
-        if self.gun_flash > 0:
-            self.gun_flash -= dt
-        if self.dash_cooldown > 0:
-            self.dash_cooldown -= dt
-        if self.invuln_timer > 0:
-            self.invuln_timer -= dt
-
-        if self.rest_state is not None:
-            self.player_vx = 0
-            self.player_vy = 0
-            self.player_y = self.FLOOR_Y
-            self.is_grounded = True
-            self.state = "idle"
-            self._update_rest(dt)
-            return
-
-        if self.is_dashing:
-            self.dash_timer -= dt
-            self.trail.append([self.player_x, self.player_y, self.facing, 0.5])
-            self.player_vx = self.DASH_SPEED * self.facing
-            if self.dash_timer <= 0:
-                self.is_dashing = False
-                self.player_vx = 0
-        else:
-            self.player_vx = 0
-            if self.move_left:
-                self.player_vx -= self.MOVE_SPEED
-            if self.move_right:
-                self.player_vx += self.MOVE_SPEED
-
-        self.player_x += self.player_vx * dt
-        self.player_x = max(0, min(self.player_x, room["w"] - 60))
-
-        prev_y = self.player_y
-
-        if not self.is_dashing:
-            self.player_y += self.player_vy * dt
-            self.player_vy -= self.GRAVITY * dt
-
-        self.is_grounded = False
-
-        if self.player_y <= self.FLOOR_Y:
-            self.player_y = self.FLOOR_Y
-            self.player_vy = 0
-            self.is_grounded = True
-
-        for p in room["platforms"]:
-            if self.player_vy <= 0:
-                px, py, pw, ph = p["x"], p["y"], p["w"], p["h"]
-                if (self.player_x + 55 > px and self.player_x < px + pw
-                        and prev_y >= py + ph - 2 and self.player_y <= py + ph):
-                    self.player_y = py + ph
-                    self.player_vy = 0
-                    self.is_grounded = True
-
-        # Duri
-        if self.invuln_timer <= 0:
-            for s in room["spikes"]:
-                if (self.player_x + 50 > s["x"] and self.player_x < s["x"] + s["w"]
-                        and self.player_y < s["y"] + s["h"] + 10):
-                    self._damage_player(1)
-                    self.player_vy = 600
-                    self.player_x -= 40 * self.facing
-
-        for tr in self.trail[:]:
-            tr[3] -= dt * 2.2
-            if tr[3] <= 0:
-                self.trail.remove(tr)
-
-        if self.is_dashing:
-            self.state = "dash"
-        elif self.melee_anim > 0:
-            self.state = "attack"
-        elif not self.is_grounded:
-            self.state = "jump"
-        elif self.player_vx != 0:
-            self.state = "run"
-        else:
-            self.state = "idle"
-
-        if self.invuln_timer <= 0:
-            for b in self.enemy_bullets[:]:
-                if self._hit_player(b["x"], b["y"], 10):
-                    self.enemy_bullets.remove(b)
-                    self._damage_player(1)
-            for e in room["enemies"]:
-                if e["alive"] and self._hit_player(e["x"], e["y"] + 15, 20):
-                    self._damage_player(1)
-
-    def _hit_player(self, x, y, r):
-        return (x + r > self.player_x and x - r < self.player_x + 60
-                and y + r > self.player_y and y - r < self.player_y + 90)
-
-    def _damage_player(self, amount):
-        if self.invuln_timer > 0:
-            return
-        self.masks -= amount
-        self.invuln_timer = self.INVULN_TIME
-        if self.masks < 0:
-            self.masks = 0
-
-    def _update_camera(self):
-        room = self.rooms[self.current_room]
-        target = self.player_x - self.width / 2
-        target = max(0, min(target, max(0, room["w"] - self.width)))
-        self.camera_x += (target - self.camera_x) * 0.15
-
-    def _check_doors(self):
-        room = self.rooms[self.current_room]
-        for d in room["doors"]:
-            if (self.player_x + 50 > d["x"] and self.player_x < d["x"] + d["w"]
-                    and self.player_y < d["y"] + d["h"]):
-                self.current_room = d["to"]
-                self.player_x = d["tx"]
-                self.player_y = self.FLOOR_Y
-                self.player_vx = 0
-                self.player_vy = 0
-                self.enemy_bullets = []
-                new_room = self.rooms[self.current_room]
-                self.camera_x = max(0, min(self.player_x - self.width / 2,
-                                            max(0, new_room["w"] - self.width)))
-                self._update_room_label()
-                self._show_notice(new_room["name"])
-                return
-
-    def _check_bench(self):
-        room = self.rooms[self.current_room]
-        bench = room.get("bench")
-        if not bench:
-            self.rest_lock = False
-            return
-        dist = abs(self.player_x - bench["x"])
-        if dist >= 110:
-            self.rest_lock = False
-        if dist < 60:
-            # titik respawn selalu tersimpan di bangku
-            self.respawn_room = self.current_room
-            self.respawn_x = bench["x"]
-            self.respawn_y = self.FLOOR_Y
-            if (self.rest_state is None and not self.rest_lock
-                    and self.masks < self.MAX_MASKS
-                    and self.is_grounded and not self.is_dashing):
-                self.rest_state = "sitting_down"
-                self.rest_timer = 0
-                self.rest_heal = 0
-                self.facing = 1
-                self.move_left = False
-                self.move_right = False
-                self._show_notice("Beristirahat... HP dipulihkan")
+    def _can_act(self):
+        return (self.mode == "play" and not self.dialog and not self.choice and not self.game_over
+                and not self.chained and self.rest_state is None)
 
     def _cancel_rest(self):
-        """Dipanggil saat pemain menekan tombol: berdiri dulu. True kalau sedang duduk."""
         if self.rest_state is None:
             return False
         if self.rest_state != "standing_up":
             self.rest_state = "standing_up"
-            self.rest_timer = 0
+            self.rest_t = 0
         self.rest_lock = True
         return True
 
-    def _update_rest(self, dt):
-        bench = self.rooms[self.current_room].get("bench")
-        if not bench:
+    def jump(self):
+        if self.mode != "play" or self.dialog or self.choice or self.game_over or self.chained:
+            return
+        if self._cancel_rest():
+            return
+        if self.rest_state is None and self.grounded:
+            self.pvy = self.JUMP
+            self.grounded = False
+
+    def sword(self):
+        if not self._can_act() or not self.unlocked["sword"] or self.sword_cd > 0:
+            return
+        self.sword_cd = self.SWORD_CD
+        self.atk_t = self.SWORD_TIME
+        self.atk_hit = set()
+        self.hold_t = 2.2
+
+    def wave(self):
+        if not self._can_act() or not self.unlocked["wave"] or self.wave_cd > 0:
+            return
+        self.wave_cd = self.WAVE_CD
+        self.cast_t = 0.28
+        self.hold_t = 0.0
+        self.projs.append({"kind": "dark_wave", "owner": "player", "x": self.px + 40 * self.facing,
+                           "y": self.py + 40, "vx": 720 * self.facing, "vy": 0, "w": 56, "h": 56, "dmg": 1, "life": 1.4})
+
+    def teleport(self):
+        if not self._can_act() or not self.unlocked["tele"] or self.tele_cd > 0:
+            return
+        self.tele_cd = self.TELE_CD
+        self.fx.append({"k": "tele", "x": self.px, "y": self.py + 44, "t": 0.0, "dur": 0.35})
+        d = self.TELE_DIST
+        while d > 20:
+            nx = self.px + self.facing * d
+            if self._free_spot(nx):
+                break
+            d -= 10
+        nx = self.px + self.facing * d
+        self.px = max(40, min(self.room["w"] - 40, nx))
+        self.invuln = max(self.invuln, 0.35)
+        self.fx.append({"k": "tele", "x": self.px, "y": self.py + 44, "t": 0.0, "dur": 0.35})
+        self.flash_col, self.flash_t = (0.6, 0.3, 0.9), 0.12
+
+    def _free_spot(self, nx):
+        if nx < 40 or nx > self.room["w"] - 40:
+            return False
+        ex = self.room.get("exit")
+        if ex and not self._cond(ex.get("open_when")) and nx > ex["x"] - 30:
+            return False
+        for w in self.room["walls"]:
+            if not w["open"] and w["x"] - self.PW / 2 < nx < w["x"] + w["w"] + self.PW / 2:
+                return False
+        return True
+
+    def aura(self):
+        if not self._can_act() or not self.unlocked["aura"] or self.aura_cd > 0:
+            return
+        self.aura_cd = self.AURA_CD
+        self.fx.append({"k": "aura", "x": self.px, "y": self.py + 44, "t": 0.0, "dur": 0.7})
+        self.flags["aura_used"] = True
+        for e in self.enemies:
+            if e["alive"] and e["kind"] not in ("general", "kael") and abs(e["x"] - self.px) < self.AURA_RADIUS:
+                e["fear"] = 4.5
+                e["state"] = "patrol"
+        for n in self.npcs:
+            n["cower"] = 3.0
+        self.flash_col, self.flash_t = (0.5, 0.1, 0.5), 0.15
+
+    # ----- interaksi (rantai, tuas, pilihan) -----
+    def _near_interact(self):
+        best, bd = None, 1e9
+        for i in self.room["interacts"]:
+            if i.get("hidden") or i["done"]:
+                continue
+            if i.get("req") and not self._cond(i["req"]):
+                continue
+            d = abs(self.px - i["x"])
+            if d < 95 and d < bd:
+                best, bd = i, d
+        return best
+
+    def _interact_label(self, i):
+        if i["kind"] in ("chain", "bars"):
+            return "%s %d/%d" % (i["label"], i["count"], i["need"])
+        return i["label"]
+
+    def interact(self):
+        if self.mode != "play" or self.dialog or self.choice or self.game_over or self.rest_state:
+            return
+        i = self._near_interact()
+        if not i:
+            return
+        k = i["kind"]
+        if k in ("chain", "bars"):
+            i["count"] += 1
+            self.shake_t = 0.18
+            self.fx.append({"k": "burst", "x": i["x"], "y": self.FLOOR + 60, "t": 0.0, "dur": 0.3, "col": (0.8, 0.8, 0.85)})
+            if i["count"] >= i["need"]:
+                i["done"] = True
+                if k == "chain":
+                    self.flags["chain_broken"] = True
+                    self.chained = False
+                    self._notice("Rantai terputus!", 2.0)
+                else:
+                    for w in self.room["walls"]:
+                        if w["id"] == "bars":
+                            w["open"] = True
+                    self._notice("Jeruji jebol!", 2.0)
+        elif k == "lever":
+            i["done"] = True
+            i["pulled"] = True
+            self.flags["lever_" + i["id"]] = True
+            self._notice("Tuas ditarik", 1.8)
+            if i.get("opens"):
+                for w in self.room["walls"]:
+                    if w["id"] == i["opens"]:
+                        w["open"] = True
+                self._notice("Gerbang terbuka!", 2.0)
+        elif k == "stab":
+            i["done"] = True
+            self.cs_after = None
+            self.next_flow()
+
+    # =============================================================
+    # UPDATE
+    # =============================================================
+    def update(self, dt):
+        dt = min(dt, 1 / 20)
+        self.t += dt
+        if self.notice_t > 0:
+            self.notice_t -= dt
+        if self.shake_t > 0:
+            self.shake_t -= dt
+        if self.flash_t > 0:
+            self.flash_t -= dt
+        self._tick_text(dt)
+
+        if self.mode == "play":
+            self._update_play(dt)
+        elif self.mode == "cutscene":
+            self._update_cs(dt)
+
+        self._layout_ui()
+        self._sync_ui()
+        self.draw_game()
+
+    def _tick_text(self, dt):
+        if self.dialog and self.dialog["shown"] < len(self.dialog["text"]):
+            self.dialog["shown"] += dt * 44
+        if self.narr and self.narr["shown"] < len(self.narr["text"]):
+            self.narr["shown"] += dt * 30
+
+    def _update_play(self, dt):
+        room = self.room
+        for fx in self.fx:
+            fx["t"] += dt
+        self.fx = [f for f in self.fx if f["t"] < f["dur"]]
+        if self.dialog or self.choice:
+            return
+        if self.game_over:
+            return
+
+        # dinding & pintu otomatis terbuka
+        for w in room["walls"]:
+            if not w["open"] and w.get("open_when") and self._cond(w["open_when"]):
+                w["open"] = True
+                self._notice("Jalan terbuka", 1.8)
+        lv = room.get("levers_open")
+        if lv and all(self.flags.get("lever_" + k) for k in lv["need"]):
+            for w in room["walls"]:
+                if w["id"] == lv["wall"] and not w["open"]:
+                    w["open"] = True
+                    self._notice("Gerbang terbuka!", 2.0)
+
+        self._update_player(dt)
+        self._update_rest_logic(dt)
+        self._update_enemies(dt)
+        self._update_projs(dt)
+        self._update_npcs(dt)
+        self._update_triggers()
+        self._update_camera(dt)
+
+        # Kael tumbang -> tombol tusuk
+        if self.flags.get("kael_down") and not self.flags.get("plea_done") and not self.dialog:
+            self.flags["plea_done"] = True
+            self.after_talk = self._show_stab
+            self._talk(story.PLEA_LINES)
+
+        # keluar ruangan
+        ex = room.get("exit")
+        if ex and self.px >= ex["x"] - 20 and self._cond(ex.get("open_when")) and not self.game_over:
+            self.next_flow()
+
+        if self.hp <= 0 and not self.game_over:
+            self.game_over = "KAU GUGUR"
+
+    def _show_stab(self):
+        kael = next((e for e in self.enemies if e["kind"] == "kael"), None)
+        for i in self.room["interacts"]:
+            if i["kind"] == "stab":
+                i["hidden"] = False
+                if kael:
+                    i["x"] = kael["x"]
+        self._notice("Akhiri semuanya.", 3.0)
+
+    # ----- pemain -----
+    def _update_player(self, dt):
+        room = self.room
+        for name in ("sword_cd", "wave_cd", "tele_cd", "aura_cd", "invuln", "hurt_t", "hold_t", "cast_t"):
+            v = getattr(self, name)
+            if v > 0:
+                setattr(self, name, max(0.0, v - dt))
+        if self.atk_t > 0:
+            self.atk_t -= dt
+            self._sword_hits()
+        if self.chained:
+            self.pvx = 0
+            return
+        if self.rest_state is not None:
+            self.pvx = self.pvy = 0
+            self.py = self.FLOOR
+            self.grounded = True
+            return
+
+        target = 0
+        if self.move_left:
+            target -= self.SPEED
+        if self.move_right:
+            target += self.SPEED
+        self.pvx = target
+        if self.kb != 0:
+            self.pvx = self.kb
+            self.kb *= max(0.0, 1 - dt * 7)
+            if abs(self.kb) < 20:
+                self.kb = 0
+        if target != 0 and self.kb == 0:
+            self.facing = 1 if target > 0 else -1
+            self.walk_t += dt * 9
+
+        prev_x, prev_y = self.px, self.py
+        self.px += self.pvx * dt
+        self.pvy -= self.GRAVITY * dt
+        self.py += self.pvy * dt
+        self.grounded = False
+        if self.py <= self.FLOOR:
+            self.py = self.FLOOR
+            self.pvy = 0
+            self.grounded = True
+        if self.pvy <= 0:
+            for (x, top, w) in room["platforms"]:
+                if prev_y >= top - 2 and self.py <= top and abs(self.px - (x + w / 2)) < w / 2 + self.PW * 0.3:
+                    self.py = top
+                    self.pvy = 0
+                    self.grounded = True
+                    break
+
+        for w in room["walls"]:
+            if w["open"]:
+                continue
+            wl, wr = w["x"], w["x"] + w["w"]
+            if self.py < self.FLOOR + w["h"] and self.px + self.PW / 2 > wl and self.px - self.PW / 2 < wr:
+                if prev_x <= wl:
+                    self.px = wl - self.PW / 2
+                else:
+                    self.px = wr + self.PW / 2
+        ex = room.get("exit")
+        right = room["w"] - 30
+        if ex and not self._cond(ex.get("open_when")):
+            right = min(right, ex["x"] - 40)
+        self.px = max(40, min(right if not ex or self._cond(ex.get("open_when")) else right, self.px))
+
+    def _sword_hits(self):
+        p = 1 - max(0.0, self.atk_t) / self.SWORD_TIME
+        if p < 0.2:
+            return
+        reach = 55 + (self.SWORD_REACH - 55) * min(1.0, (p - 0.2) * 3)
+        x1, x2 = (self.px - 10, self.px + reach) if self.facing > 0 else (self.px - reach, self.px + 10)
+        y1, y2 = self.py - 10, self.py + 120
+        for e in self.enemies:
+            if not e["alive"] or id(e) in self.atk_hit or e["kind"] == "guard":
+                continue
+            if e["x"] - e["w"] / 2 - 8 < x2 and e["x"] + e["w"] / 2 + 8 > x1 and e["y"] - 8 < y2 and e["y"] + e["h"] + 8 > y1:
+                self.atk_hit.add(id(e))
+                self._hit_enemy(e, 1, self.facing)
+
+    def _hit_enemy(self, e, dmg, direction):
+        if e["kind"] == "kael" and e["state"] in ("down", "intro"):
+            return
+        e["hp"] -= dmg
+        e["flash"] = 0.14
+        self.fx.append({"k": "burst", "x": e["x"], "y": e["y"] + e["h"] / 2, "t": 0.0, "dur": 0.28, "col": (1, 0.9, 0.9)})
+        if e["kind"] not in ("general", "kael"):
+            e["x"] += direction * 22
+        if e["hp"] <= 0:
+            self._kill_enemy(e)
+
+    def _kill_enemy(self, e):
+        e["alive"] = False
+        e["hp"] = 0
+        e["death_t"] = 0.0
+        self.story["kills"] += 1
+        col = (0.7, 0.4, 1.0) if e["kind"] == "shade" else (0.9, 0.2, 0.2)
+        self.fx.append({"k": "burst", "x": e["x"], "y": e["y"] + e["h"] / 2, "t": 0.0, "dur": 0.45, "col": col, "big": True})
+        if e["kind"] == "kael":
+            e["alive"] = True          # Kael berlutut, belum mati
+            e["hp"] = 1
+            e["state"] = "down"
+            self.projs = [p for p in self.projs if p["owner"] == "player"]
+            self.flags["kael_down"] = True
+        elif e["kind"] == "general":
+            self.shake_t = 0.4
+            self._notice("Jenderal tumbang", 2.0)
+
+    def hurt(self, dmg, from_x):
+        if self.invuln > 0 or self.game_over or self.mode != "play":
+            return
+        self.hp -= dmg
+        self.invuln = 1.1
+        self.hurt_t = 0.25
+        self.kb = (-1 if from_x > self.px else 1) * 300
+        self.pvy = 300
+        self.grounded = False
+        self.shake_t = 0.18
+        self.flash_col, self.flash_t = (0.8, 0.1, 0.1), 0.12
+        self._cancel_rest()
+        self.fx.append({"k": "burst", "x": self.px, "y": self.py + 50, "t": 0.0, "dur": 0.3, "col": (1, 0.3, 0.3)})
+
+    def _player_hidden(self):
+        if not self.grounded or self.py > self.FLOOR + 2:
+            return False
+        for (x, w) in self.room["hides"]:
+            if x < self.px < x + w:
+                return True
+        return False
+
+    # ----- campfire / checkpoint -----
+    def _update_rest_logic(self, dt):
+        room = self.room
+        for cx in room["campfires"]:
+            seat = cx - 34
+            if abs(self.px - seat) < 140:
+                self.checkpoint = {"flow": self.flow_idx, "x": seat}
+            if abs(self.px - seat) > 160 and cx - 34 == seat:
+                pass
+        if self.rest_state is None:
+            if self.px is not None and not self.rest_lock and self.hp < self.MAX_HP and self.grounded and self.py <= self.FLOOR + 1:
+                for cx in room["campfires"]:
+                    seat = cx - 34
+                    if abs(self.px - seat) < 70:
+                        self.rest_state = "sitting_down"
+                        self.rest_t = 0
+                        self.rest_heal = 0
+                        self.facing = 1
+                        self.move_left = self.move_right = False
+                        self._notice("Beristirahat... HP dipulihkan", 2.0)
+                        break
+            far = all(abs(self.px - (cx - 34)) > 170 for cx in room["campfires"]) if room["campfires"] else True
+            if far:
+                self.rest_lock = False
+            return
+        # sedang istirahat
+        bench_x = None
+        for cx in room["campfires"]:
+            if abs(self.px - (cx - 34)) < 170:
+                bench_x = cx - 34
+        if bench_x is None:
             self.rest_state = None
             return
-        self.rest_timer += dt
-        seat_x = bench["x"] - 40  # tengah badan (x + 30) pas di dudukan bangku
-
+        self.rest_t += dt
         if self.rest_state == "sitting_down":
-            self.player_x += (seat_x - self.player_x) * min(1.0, dt * 10)
-            if self.rest_timer >= 0.4:
-                self.player_x = seat_x
+            self.px += (bench_x - self.px) * min(1.0, dt * 10)
+            if self.rest_t >= 0.4:
+                self.px = bench_x
                 self.rest_state = "seated"
-                self.rest_timer = 0
+                self.rest_t = 0
         elif self.rest_state == "seated":
-            self.player_x = seat_x
+            self.px = bench_x
             self.rest_heal += dt
-            if self.rest_heal >= 0.5 and self.masks < self.MAX_MASKS:
+            if self.rest_heal >= 0.55 and self.hp < self.MAX_HP:
                 self.rest_heal = 0
-                self.masks += 1
+                self.hp += 1
             if self.move_left or self.move_right:
                 self._cancel_rest()
-            elif self.masks >= self.MAX_MASKS and self.rest_timer >= 0.5:
+            elif self.hp >= self.MAX_HP and self.rest_t >= 0.5:
                 self.rest_state = "standing_up"
-                self.rest_timer = 0
+                self.rest_t = 0
                 self.rest_lock = True
         elif self.rest_state == "standing_up":
-            if self.rest_timer >= 0.35:
+            if self.rest_t >= 0.35:
                 self.rest_state = None
                 self.rest_lock = True
 
-    # ---------------------------------------------------------
-    def _update_player_bullets(self, dt):
-        room = self.rooms[self.current_room]
-        r = self.BULLET_RADIUS
-
-        for atk in self.player_bullets[:]:
-            atk["x"] += atk["vx"] * dt
-            bx, by = atk["x"], atk["y"]
-            hit = False
-
-            for e in room["enemies"]:
-                if not e["alive"]:
-                    continue
-                ew, eh = e["w"], e["h"]
-                ex1, ex2 = e["x"] - ew / 2, e["x"] + ew / 2
-                ey1, ey2 = e["y"], e["y"] + eh
-                if bx + r > ex1 and bx - r < ex2 and by + r > ey1 and by - r < ey2:
-                    e["hp"] -= 1
-                    if e["hp"] <= 0:
-                        e["alive"] = False
-                        self.fx.append({"x": e["x"], "y": e["y"] + eh / 2, "t": 0.0})
-                    hit = True
-                    break
-
-            if (not hit and self.current_room == "arena_bos" and self.boss_hp > 0
-                    and self.boss_state == "vulnerable"):
-                bx1, bx2 = self.boss_x, self.boss_x + 100
-                by1, by2 = self.boss_y, self.boss_y + 140
-                if bx + r > bx1 and bx - r < bx2 and by + r > by1 and by - r < by2:
-                    self.boss_hp = max(0, self.boss_hp - 6)
-                    hit = True
-
-            if hit or bx < self.camera_x - 100 or bx > self.camera_x + self.width + 100:
-                if atk in self.player_bullets:
-                    self.player_bullets.remove(atk)
-
-    # ---------------------------------------------------------
-    # MUSUH KECIL (crawler / flyer / spitter)
-    # ---------------------------------------------------------
+    # ----- musuh -----
     def _update_enemies(self, dt):
-        room = self.rooms[self.current_room]
-        for f in self.fx:
-            f["t"] += dt
-        self.fx = [f for f in self.fx if f["t"] < 0.3]
-        for e in room["enemies"]:
+        hidden = self._player_hidden()
+        for e in self.enemies:
+            if e["flash"] > 0:
+                e["flash"] -= dt
             if not e["alive"]:
+                e["death_t"] += dt
                 continue
-            e["t"] += dt
+            k = e["kind"]
+            if k == "soldier":
+                self._ai_soldier(e, dt)
+            elif k == "archer":
+                self._ai_archer(e, dt)
+            elif k == "guard":
+                self._ai_guard(e, dt, hidden)
+            elif k == "shade":
+                self._ai_shade(e, dt)
+            elif k == "general":
+                self._ai_general(e, dt)
+            elif k == "kael":
+                self._ai_kael(e, dt)
 
-            if e["kind"] == "crawler":
-                e["x"] = e["base_x"] + math.sin(e["t"] * 1.1) * 70
-                vx = math.cos(e["t"] * 1.1) * 70 * 1.1
-                self._enemy_face(e, vx, dt)
-                e["walk"] = e.get("walk", 0.0) + dt * abs(vx) / 12.0
+    def _face_to(self, e):
+        e["face"] = 1 if self.px > e["x"] else -1
 
-            elif e["kind"] == "flyer":
-                e["x"] = e["base_x"] + math.sin(e["t"] * 0.7) * 45
-                e["y"] = e["base_y"] + math.sin(e["t"] * 2.0) * 28
-                self._enemy_face(e, math.cos(e["t"] * 0.7) * 45 * 0.7, dt)
+    def _ai_soldier(self, e, dt):
+        dx = self.px - e["x"]
+        adx = abs(dx)
+        dy = abs(self.py - e["y"])
+        e["cd"] -= dt
+        if e["fear"] > 0:
+            e["fear"] -= dt
+            e["face"] = -1 if dx > 0 else 1
+            e["x"] += e["face"] * 140 * dt
+            e["x"] = max(60, min(self.room["w"] - 60, e["x"]))
+            e["walk"] += dt * 10
+            e["state"] = "patrol"
+            return
+        st = e["state"]
+        if st in ("patrol", "chase"):
+            if adx < 380 and dy < 90 and self.px > 0:
+                st = e["state"] = "chase"
+            else:
+                st = e["state"] = "patrol"
+            if st == "chase":
+                e["face"] = 1 if dx > 0 else -1
+                if adx > 70:
+                    e["x"] += e["face"] * 115 * dt
+                    e["walk"] += dt * 10
+                elif e["cd"] <= 0:
+                    e["state"] = "windup"
+                    e["t"] = 0.5
+            else:
+                a, b = e["patrol"]
+                e["x"] += e["dir"] * 55 * dt
+                e["walk"] += dt * 6
+                if e["x"] > b:
+                    e["dir"] = -1
+                elif e["x"] < a:
+                    e["dir"] = 1
+                e["face"] = e["dir"]
+        elif st == "windup":
+            e["t"] -= dt
+            if e["t"] <= 0:
+                e["state"] = "swing"
+                e["t"] = 0.2
+                e["hit"] = False
+        elif st == "swing":
+            e["t"] -= dt
+            fx = e["x"] + e["face"] * 40
+            if not e["hit"] and abs(self.px - fx) < 55 and dy < 70:
+                e["hit"] = True
+                self.hurt(1, e["x"])
+            if e["t"] <= 0:
+                e["state"] = "recover"
+                e["t"] = 0.5
+                e["cd"] = 0.8
+        elif st == "recover":
+            e["t"] -= dt
+            if e["t"] <= 0:
+                e["state"] = "chase"
 
-            elif e["kind"] == "spitter":
-                e["x"] = e["base_x"]
-                e["cd"] -= dt
+    def _ai_archer(self, e, dt):
+        e["cd"] -= dt
+        if e["fear"] > 0:
+            e["fear"] -= dt
+            e["state"] = "patrol"
+            return
+        adx = abs(self.px - e["x"])
+        dy = self.py - e["y"]
+        if e["state"] == "patrol":
+            if adx < 700 and -80 < dy < 320:
+                self._face_to(e)
                 if e["cd"] <= 0:
-                    e["cd"] = 2.2
-                    dx = self.player_x - e["x"]
-                    dy = self.player_y - e["y"]
-                    dist = max(1, math.hypot(dx, dy))
-                    self.enemy_bullets.append({
-                        "x": e["x"], "y": e["y"],
-                        "vx": dx / dist * 260, "vy": dy / dist * 260
-                    })
+                    e["state"] = "aim"
+                    e["t"] = 0.55
+        elif e["state"] == "aim":
+            e["t"] -= dt
+            self._face_to(e)
+            if e["t"] <= 0:
+                e["state"] = "patrol"
+                e["cd"] = 2.1
+                self.projs.append({"kind": "arrow", "owner": "enemy", "x": e["x"] + e["face"] * 30, "y": e["y"] + 52,
+                                   "vx": 470 * e["face"], "vy": 0, "w": 50, "h": 14, "dmg": 1, "life": 2.5,
+                                   "flip": e["face"] < 0})
 
-            if "y" not in e:
-                e["y"] = e["base_y"] if "base_y" in e else e.get("y", self.FLOOR_Y)
-
-        # inisialisasi y untuk enemy yang pakai base_y (flyer)
-        for e in room["enemies"]:
-            if "base_y" not in e:
-                e["base_y"] = e["y"]
-
-    def _enemy_face(self, e, vx, dt):
-        """Hadap sesuai arah jalan; saat putar arah ada animasi balik badan singkat."""
-        if abs(vx) < 1.0:
+    def _ai_guard(self, e, dt, hidden):
+        if e["state"] == "alert":
+            e["t"] -= dt
+            if e["t"] <= 0 and not self.game_over:
+                self.game_over = "TERTANGKAP!"
             return
-        d = 1 if vx > 0 else -1
-        if "dir" not in e:
-            e["dir"] = e["prev_dir"] = d
-            e["turn"] = 0.0
-        elif d != e["dir"]:
-            e["prev_dir"] = e["dir"]
-            e["dir"] = d
-            e["turn"] = self.ENEMY_TURN_TIME
-        if e.get("turn", 0) > 0:
-            e["turn"] = max(0.0, e["turn"] - dt)
+        a, b = e["patrol"]
+        e["x"] += e["dir"] * 60 * dt
+        e["walk"] += dt * 6
+        if e["x"] > b:
+            e["dir"] = -1
+        elif e["x"] < a:
+            e["dir"] = 1
+        e["face"] = e["dir"]
+        dx = self.px - e["x"]
+        dy = abs(self.py - e["y"])
+        seen = False
+        if dy < 90:
+            if abs(dx) < 330 and (dx > 0) == (e["face"] > 0) and not hidden:
+                seen = True
+            if abs(dx) < 55:
+                seen = True
+        if seen and self.invuln <= 0:
+            e["state"] = "alert"
+            e["t"] = 0.8
+            self.fx.append({"k": "burst", "x": e["x"], "y": e["y"] + 110, "t": 0.0, "dur": 0.4, "col": (1, 0.3, 0.3)})
 
-    def _update_enemy_bullets(self, dt):
-        for b in self.enemy_bullets[:]:
-            b["x"] += b["vx"] * dt
-            b["y"] += b["vy"] * dt
-            if (b["x"] < self.camera_x - 150 or b["x"] > self.camera_x + self.width + 150
-                    or b["y"] < -50 or b["y"] > 1200):
-                self.enemy_bullets.remove(b)
-
-    # ---------------------------------------------------------
-    # BOSS - RAJA TENGKORAK (laser + tebasan pedang + jendela lemah)
-    # ---------------------------------------------------------
-    def _update_boss(self, dt):
-        if self.boss_hp <= 0:
-            self.boss_state = "dead"
+    def _ai_shade(self, e, dt):
+        e["t"] += dt
+        dx = self.px - e["x"]
+        dy = (self.py + 50) - e["y"]
+        dist = math.hypot(dx, dy)
+        if e["fear"] > 0:
+            e["fear"] -= dt
+            e["x"] -= dx / max(dist, 1) * 170 * dt
+            e["y"] -= dy / max(dist, 1) * 120 * dt
+            e["y"] = max(self.FLOOR + 10, e["y"])
+            e["face"] = -1 if dx > 0 else 1
             return
+        if dist < 520:
+            e["x"] += dx / max(dist, 1) * 92 * dt
+            e["y"] += dy / max(dist, 1) * 70 * dt
+            e["face"] = 1 if dx > 0 else -1
+        e["y"] = max(self.FLOOR + 6, e["y"] + math.sin(e["t"] * 3) * 20 * dt)
+        if abs(self.px - e["x"]) < 40 and abs((self.py + 44) - (e["y"] + 20)) < 56:
+            self.hurt(1, e["x"])
 
-        self.boss_glow = (math.sin(self.anim_timer * 3) + 1) / 2
-        self.boss_timer -= dt
-
-        if self.boss_state == "cooldown":
-            if self.boss_timer <= 0:
-                self._start_next_attack()
-
-        elif self.boss_state == "laser_telegraph":
-            self.boss_flash = (math.sin(self.anim_timer * 18) + 1) / 2
-            if self.boss_timer <= 0:
-                self.boss_state = "laser_active"
-                self.boss_timer = self.LASER_ACTIVE_TIME
-
-        elif self.boss_state == "laser_active":
-            if self._player_in_laser_band() and self.is_grounded:
-                self._damage_player(1)
-            if self.boss_timer <= 0:
-                self._end_attack()
-
-        elif self.boss_state == "sword_telegraph":
-            self.boss_flash = (math.sin(self.anim_timer * 18) + 1) / 2
-            if self.boss_timer <= 0:
-                self.boss_state = "sword_active"
-                self.boss_timer = self.SWORD_ACTIVE_TIME
-
-        elif self.boss_state == "sword_active":
-            if self._player_in_sword_column():
-                self._damage_player(1)
-            if self.boss_timer <= 0:
-                self.swing_count += 1
-                if random.random() < self.STUCK_CHANCE or self.swing_count >= self.MAX_SWINGS_BEFORE_STUCK:
-                    self._trigger_sword_stuck()
+    # ----- Jenderal -----
+    def _ai_general(self, e, dt):
+        dx = self.px - e["x"]
+        adx = abs(dx)
+        e["cd"] -= dt
+        st = e["state"]
+        if st == "idle":
+            e["face"] = 1 if dx > 0 else -1
+            if adx > 95:
+                e["x"] += e["face"] * 95 * dt
+                e["walk"] += dt * 7
+            if e["cd"] <= 0:
+                if adx < 230 and random.random() < 0.6:
+                    e["state"], e["t"] = "wind_slam", 0.7
                 else:
-                    self._end_attack()
+                    e["state"], e["t"] = "wind_charge", 0.65
+                    e["dir"] = e["face"]
+        elif st == "wind_slam":
+            e["t"] -= dt
+            if e["t"] <= 0:
+                e["state"], e["t"], e["hit"] = "slam", 0.28, False
+                self.shake_t = 0.3
+                d = e["face"]
+                self.projs.append({"kind": "shock", "owner": "enemy", "x": e["x"] + d * 80, "y": self.FLOOR + 20,
+                                   "vx": 380 * d, "vy": 0, "w": 60, "h": 40, "dmg": 1, "life": 2.2, "flip": d < 0})
+        elif st == "slam":
+            e["t"] -= dt
+            if not e["hit"] and abs(self.px - (e["x"] + e["face"] * 70)) < 105 and self.py < self.FLOOR + 100:
+                e["hit"] = True
+                self.hurt(2, e["x"])
+            if e["t"] <= 0:
+                e["state"], e["t"] = "recover", 0.8
+        elif st == "wind_charge":
+            e["t"] -= dt
+            if e["t"] <= 0:
+                e["state"], e["t"], e["hit"] = "charge", 0.65, False
+        elif st == "charge":
+            e["t"] -= dt
+            e["x"] += e["dir"] * 520 * dt
+            e["walk"] += dt * 14
+            if not e["hit"] and abs(self.px - e["x"]) < 62 and self.py < self.FLOOR + 110:
+                e["hit"] = True
+                self.hurt(2, e["x"])
+            lo, hi = 900, self.room["w"] - 160
+            if e["x"] < lo or e["x"] > hi:
+                e["x"] = max(lo, min(hi, e["x"]))
+                e["t"] = 0
+            if e["t"] <= 0:
+                e["state"], e["t"] = "recover", 0.9
+        elif st == "recover":
+            e["t"] -= dt
+            if e["t"] <= 0:
+                e["state"], e["cd"] = "idle", 0.45
 
-        elif self.boss_state == "vulnerable":
-            self._update_vulnerable(dt)
-
-    def _player_in_laser_band(self):
-        band_bottom = self.FLOOR_Y - 10
-        band_top = self.FLOOR_Y + 100
-        return self.player_y < band_top and (self.player_y + 90) > band_bottom
-
-    def _player_in_sword_column(self):
-        half = 65
-        x1, x2 = self.sword_target_x - half, self.sword_target_x + half
-        return (self.player_x + 60) > x1 and self.player_x < x2
-
-    def _start_next_attack(self):
-        self.current_attack = random.choice(["laser", "sword"])
-        if self.current_attack == "laser":
-            self.boss_state = "laser_telegraph"
-            self.boss_timer = self.LASER_TELEGRAPH_TIME
-        else:
-            self.sword_target_x = self.player_x
-            self.boss_state = "sword_telegraph"
-            self.boss_timer = self.SWORD_TELEGRAPH_TIME
-
-    def _trigger_sword_stuck(self):
-        room = self.rooms["arena_bos"]
-        self.sword_stuck_x = random.uniform(room["w"] * 0.3, room["w"] * 0.6)
-        self.boss_state = "vulnerable"
-        self.boss_timer = self.VULNERABLE_DURATION
-        self.boss_pulling = False
-        self.swing_count = 0
-
-    def _update_vulnerable(self, dt):
-        dx = self.sword_stuck_x - self.boss_x
-        if abs(dx) > 6 and not self.boss_pulling:
-            step = min(abs(dx), self.BOSS_WALK_SPEED * dt)
-            self.boss_x += step * (1 if dx > 0 else -1)
-        else:
-            self.boss_pulling = True
-
-        if self.boss_timer <= 0:
-            self.boss_x = self.boss_home_x
-            self.boss_pulling = False
-            self.sword_stuck_x = None
-            self._end_attack()
-
-    def _end_attack(self):
-        self.boss_state = "cooldown"
-        self.boss_timer = random.uniform(1.0, 1.6)
-
-    # =============================================================
-    # GAMBAR
-    # =============================================================
-    def w2s(self, x):
-        return x - self.camera_x
-
-    def draw_game(self):
-        self.canvas.before.clear()
-
-        with self.canvas.before:
-            self._draw_background()
-
-            if not self.map_open:
-                room = self.rooms[self.current_room]
-                self._draw_platforms(room)
-                self._draw_spikes(room)
-                self._draw_doors(room)
-                self._draw_bench(room)
-                self._draw_enemies(room)
-                self._draw_enemy_bullets()
-
-                if self.current_room == "arena_bos":
-                    self._draw_throne(room)
-                    self._draw_boss_attacks()
-                    self._draw_boss()
-
-                self._draw_player_trail()
-                self._draw_player()
-                self._draw_player_bullets()
-                self._draw_ui()
-            else:
-                self._draw_map()
-
-    def _vec_background(self):
-        Color(0.02, 0.02, 0.06, 1)
-        Rectangle(pos=(0, 0), size=(self.width, self.height))
-
-        Color(0.85, 0.9, 1, 1)
-        Ellipse(pos=(self.width - 180, self.height - 180), size=(100, 100))
-
-        for sx, sy, parallax, size in self.stars:
-            sxs = self.w2s(sx * parallax) % (self.width + 40) - 20
-            Color(1, 1, 1, 0.4)
-            Ellipse(pos=(sxs, sy if sy < self.height else self.height - 40), size=(size, size))
-
-        if not self.map_open:
-            Color(0.12, 0.12, 0.18, 1)
-            Rectangle(pos=(0, 0), size=(self.width, self.FLOOR_Y))
-
-    def _vec_platforms(self, room):
-        Color(0.16, 0.16, 0.24, 1)
-        for p in room["platforms"]:
-            x = self.w2s(p["x"])
-            if -220 < x < self.width + 220:
-                RoundedRectangle(pos=(x, p["y"]), size=(p["w"], p["h"]), radius=[6])
-
-    def _vec_spikes(self, room):
-        Color(0.75, 0.15, 0.2, 1)
-        for s in room["spikes"]:
-            x = self.w2s(s["x"])
-            count = max(1, int(s["w"] / 18))
-            for i in range(count):
-                sx = x + i * 18
-                Triangle(points=[sx, s["y"], sx + 9, s["y"] + s["h"] + 14, sx + 18, s["y"]])
-
-    def _vec_doors(self, room):
-        for d in room["doors"]:
-            x = self.w2s(d["x"])
-            if -100 < x < self.width + 100:
-                Color(0.5, 0.7, 1, 0.35)
-                RoundedRectangle(pos=(x, d["y"]), size=(d["w"], d["h"]), radius=[10])
-                Color(0.7, 0.85, 1, 0.6)
-                Line(rounded_rectangle=(x, d["y"], d["w"], d["h"], 10), width=2)
-
-    def _vec_bench(self, room):
-        bench = room.get("bench")
-        if not bench:
+    # ----- Kael -----
+    def _ai_kael(self, e, dt):
+        e["cd"] -= dt
+        dx = self.px - e["x"]
+        adx = abs(dx)
+        enr = e["hp"] <= e["maxhp"] * 0.45 and e["state"] != "down"
+        if enr and e["phase"] == 1:
+            e["phase"] = 2
+            self._notice("Kael mengamuk!", 2.0)
+            self.flash_col, self.flash_t = (1, 0.3, 0.3), 0.2
+        spd = 1.35 if e["phase"] == 2 else 1.0
+        st = e["state"]
+        # gravitasi untuk lompatan
+        if e["y"] > self.FLOOR or e["vy"] != 0:
+            e["vy"] -= self.GRAVITY * dt
+            e["y"] += e["vy"] * dt
+            if e["y"] <= self.FLOOR:
+                e["y"], e["vy"] = self.FLOOR, 0
+                if st == "jump":
+                    self.shake_t = 0.3
+                    for d in (-1, 1):
+                        self.projs.append({"kind": "shock", "owner": "enemy", "x": e["x"] + d * 40, "y": self.FLOOR + 20,
+                                           "vx": 430 * d, "vy": 0, "w": 56, "h": 40, "dmg": 1, "life": 1.6, "flip": d < 0})
+                    e["state"], e["t"] = "recover", 0.7
+                    st = "recover"
+        if st == "jump":
+            step = 340 * dt
+            e["x"] += max(-step, min(step, dx))
+            e["face"] = 1 if dx > 0 else -1
+        if st == "down":
             return
-        x = self.w2s(bench["x"])
-        Color(0.45, 0.32, 0.2, 1)
-        Rectangle(pos=(x - 40, bench["y"] + 20), size=(80, 10))
-        Rectangle(pos=(x - 32, bench["y"]), size=(8, 22))
-        Rectangle(pos=(x + 24, bench["y"]), size=(8, 22))
-        glow = 6 * math.sin(self.anim_timer * 2)
-        Color(1, 0.9, 0.6, 0.5)
-        Ellipse(pos=(x - 10, bench["y"] + 34 + glow), size=(20, 14))
+        if st == "idle":
+            e["face"] = 1 if dx > 0 else -1
+            want = 230
+            if adx > want + 30:
+                e["x"] += e["face"] * 110 * spd * dt
+                e["walk"] += dt * 8
+            elif adx < want - 90:
+                e["x"] -= e["face"] * 95 * spd * dt
+                e["walk"] += dt * 8
+            e["x"] = max(900, min(self.room["w"] - 200, e["x"]))
+            if e["cd"] <= 0:
+                if adx < 150:
+                    e["state"], e["t"], e["combo"] = "combo_wind", 0.38 / spd, (3 if e["phase"] == 2 else 2)
+                else:
+                    r = random.random()
+                    if r < 0.38:
+                        e["state"], e["t"] = "wind_dash", 0.5 / spd
+                    elif r < 0.72:
+                        e["state"], e["t"] = "wind_wave", 0.5 / spd
+                    else:
+                        e["state"] = "jump"
+                        e["vy"] = 900
+                        e["dir"] = e["face"]
+        elif st == "wind_dash":
+            e["t"] -= dt
+            e["face"] = 1 if dx > 0 else -1
+            if e["t"] <= 0:
+                e["state"], e["t"], e["hit"] = "dash", 0.42, False
+                e["dir"] = e["face"]
+        elif st == "dash":
+            e["t"] -= dt
+            e["x"] += e["dir"] * 820 * dt
+            if not e["hit"] and abs(self.px - e["x"]) < 55 and self.py < self.FLOOR + 100:
+                e["hit"] = True
+                self.hurt(2, e["x"])
+            if e["x"] < 900 or e["x"] > self.room["w"] - 200:
+                e["x"] = max(900, min(self.room["w"] - 200, e["x"]))
+                e["t"] = 0
+            if e["t"] <= 0:
+                e["state"], e["t"] = "recover", 0.7 / spd
+        elif st == "wind_wave":
+            e["t"] -= dt
+            e["face"] = 1 if dx > 0 else -1
+            if e["t"] <= 0:
+                self._kael_wave(e, 0)
+                if e["phase"] == 2:
+                    e["state"], e["t"], e["combo"] = "wave2", 0.4, 1
+                else:
+                    e["state"], e["t"] = "recover", 0.7
+        elif st == "wave2":
+            e["t"] -= dt
+            if e["t"] <= 0:
+                self._kael_wave(e, 1)
+                e["state"], e["t"] = "recover", 0.6
+        elif st == "combo_wind":
+            e["t"] -= dt
+            e["face"] = 1 if dx > 0 else -1
+            if e["t"] <= 0:
+                e["state"], e["t"], e["hit"] = "combo_hit", 0.2, False
+        elif st == "combo_hit":
+            e["t"] -= dt
+            e["x"] += e["face"] * 120 * dt
+            if not e["hit"] and abs(self.px - (e["x"] + e["face"] * 40)) < 62 and self.py < self.FLOOR + 90:
+                e["hit"] = True
+                self.hurt(1, e["x"])
+            if e["t"] <= 0:
+                e["combo"] -= 1
+                if e["combo"] > 0:
+                    e["state"], e["t"] = "combo_wind", 0.3 / spd
+                else:
+                    e["state"], e["t"] = "recover", 1.0
+        elif st == "recover":
+            e["t"] -= dt
+            if e["t"] <= 0:
+                e["state"] = "idle"
+                e["cd"] = 0.6 if e["phase"] == 2 else 1.1
 
-    def _vec_enemies(self, room):
-        for e in room["enemies"]:
+    def _kael_wave(self, e, high):
+        d = e["face"]
+        self.projs.append({"kind": "light_wave", "owner": "enemy", "x": e["x"] + d * 50, "y": self.FLOOR + (35 if not high else 95),
+                           "vx": 460 * d, "vy": 0, "w": 56, "h": 70, "dmg": 1, "life": 2.6, "flip": d < 0})
+
+    # ----- proyektil -----
+    def _update_projs(self, dt):
+        keep = []
+        for p in self.projs:
+            p["x"] += p["vx"] * dt
+            p["y"] += p["vy"] * dt
+            p["life"] -= dt
+            dead = p["life"] <= 0 or p["x"] < -50 or p["x"] > self.room["w"] + 50
+            if not dead and p["owner"] == "player":
+                for e in self.enemies:
+                    if e["alive"] and e["kind"] != "guard" and abs(e["x"] - p["x"]) < e["w"] / 2 + p["w"] / 2 \
+                            and e["y"] - 10 < p["y"] + p["h"] / 2 and e["y"] + e["h"] + 10 > p["y"] - p["h"] / 2:
+                        self._hit_enemy(e, p["dmg"], 1 if p["vx"] > 0 else -1)
+                        dead = True
+                        break
+            elif not dead:
+                if abs(self.px - p["x"]) < self.PW / 2 + p["w"] / 2 - 6 and \
+                        self.py - 6 < p["y"] + p["h"] / 2 and self.py + self.PH + 6 > p["y"] - p["h"] / 2 and p["kind"] != "shock_off":
+                    self.hurt(p["dmg"], p["x"])
+                    if p["kind"] == "arrow":
+                        dead = True
+            if not dead:
+                for w in self.room["walls"]:
+                    if not w["open"] and w["x"] < p["x"] < w["x"] + w["w"] and p["kind"] in ("dark_wave", "arrow"):
+                        dead = True
+            if not dead:
+                keep.append(p)
+        self.projs = keep
+
+    # ----- NPC, pemicu, kamera -----
+    def _update_npcs(self, dt):
+        for n in self.npcs:
+            if n["cower"] > 0:
+                n["cower"] -= dt
+            elif abs(self.px - n["x"]) < 220:
+                n["cower"] = 0.5
+        b = self.beggar
+        if b:
+            if b["state"] == "kneel" and not b["spoken"] and abs(self.px - b["x"]) < 260 and \
+                    self._cond("cleared"):
+                b["spoken"] = True
+                self.after_talk = self._ask_choice
+                self._talk(story.BEGGAR_LINES)
+            if b["state"] == "run":
+                b["x"] += 360 * dt
+                if b["x"] > self.room["w"] + 100:
+                    b["state"] = "gone"
+
+    def _ask_choice(self):
+        self.choice = {"opts": ["BUNUH", "AMPUNI"], "two": True}
+
+    def _choose(self, what):
+        if not self.choice:
+            return
+        self.choice = None
+        b = self.beggar
+        if what == "kill":
+            b["state"] = "dead"
+            self.fx.append({"k": "burst", "x": b["x"], "y": self.FLOOR + 40, "t": 0.0, "dur": 0.45, "col": (0.9, 0.2, 0.2), "big": True})
+            self.shake_t = 0.2
+            self._notice("Tidak ada ampun.", 2.5)
+        else:
+            b["state"] = "run"
+            self.story["spared"] = True
+            self._notice("Kau membiarkannya pergi.", 2.5)
+        self.flags["choice_done"] = True
+
+    def _update_triggers(self):
+        for t in self.room["triggers"]:
+            if t["done"] or self.px < t["x"]:
+                continue
+            t["done"] = True
+            if t.get("unlock"):
+                self.unlocked[t["unlock"]] = True
+            if t.get("flag"):
+                self.flags[t["flag"]] = True
+            if t.get("notice"):
+                self._notice(t["notice"], 3.5)
+            for d in t.get("spawn", []):
+                self.enemies.append(self._make_enemy(d))
+            if t.get("lines"):
+                self._talk(t["lines"])
+        for n in self.npcs:
+            if not n["spoken"] and abs(self.px - n["x"]) < 170:
+                n["spoken"] = True
+                self._talk(n["lines"])
+                break
+
+    def _update_camera(self, dt):
+        W = self.width
+        target = self.px - W * 0.42
+        target = max(0, min(target, self.room["w"] - W))
+        self.cam_x += (target - self.cam_x) * min(1.0, dt * 6)
+
+    # =============================================================
+    # GAME OVER / ULANG
+    # =============================================================
+    def retry(self):
+        if not self.game_over:
+            return
+        x = self.room["start"]
+        if self.checkpoint and self.checkpoint.get("flow") == self.flow_idx:
+            x = self.checkpoint["x"]
+        self.game_over = None
+        self.hp = self.MAX_HP
+        self.px = x
+        self.py = self.FLOOR
+        self.pvx = self.pvy = self.kb = 0
+        self.invuln = 1.5
+        self.rest_state = None
+        self.rest_lock = False
+        self.projs = []
+        self.move_left = self.move_right = False
+        for e in self.enemies:
             if not e["alive"]:
                 continue
-            x = self.w2s(e["x"])
-            y = e["y"]
-            if x < -60 or x > self.width + 60:
-                continue
+            e["fear"] = 0
+            if e["kind"] in ("guard",):
+                e["state"] = "patrol"
+                e["x"] = e["home_x"]
+            elif e["kind"] in ("general", "kael"):
+                e["hp"] = e["maxhp"]
+                e["state"] = "idle"
+                e["x"] = e["home_x"]
+                e["y"] = self.FLOOR
+                e["vy"] = 0
+                e["cd"] = 1.5
+                e["phase"] = 1
+            elif e["state"] not in ("patrol",):
+                e["state"] = "patrol"
+        self.cam_x = max(0, min(self.px - self.width * 0.42, self.room["w"] - self.width))
 
-            if e["kind"] == "crawler":
-                Color(0.4, 0.15, 0.5, 1)
-                RoundedRectangle(pos=(x - 16, y), size=(32, 24), radius=[8])
-                Color(1, 0.3, 0.3, 1)
-                Ellipse(pos=(x - 8, y + 8), size=(7, 7))
-                Ellipse(pos=(x + 3, y + 8), size=(7, 7))
+    # =============================================================
+    # CUTSCENE
+    # =============================================================
+    def _start_cutscene(self, cid):
+        self.mode = "cutscene"
+        self.room = None
+        self.dialog = None
+        self.narr = None
+        self.cs = {"ops": story.CUTSCENES[cid], "i": 0, "block": None, "timer": 0.0, "theme": "hall",
+                   "actors": {}, "fade": 1.0, "fade_to": 1.0, "fade_rate": 0, "title": None,
+                   "endtext": None, "id": cid}
+        self._cs_run(0.0)
 
-            elif e["kind"] == "flyer":
-                wing = 6 * math.sin(self.anim_timer * 10)
-                Color(0.2, 0.3, 0.55, 1)
-                Ellipse(pos=(x - 14, y), size=(28, 20))
-                Color(0.3, 0.45, 0.75, 0.8)
-                Triangle(points=[x - 14, y + 10, x - 26, y + 16 + wing, x - 14, y + 18])
-                Triangle(points=[x + 14, y + 10, x + 26, y + 16 - wing, x + 14, y + 18])
-                Color(1, 0.85, 0.3, 1)
-                Ellipse(pos=(x - 4, y + 6), size=(8, 8))
-
-            elif e["kind"] == "spitter":
-                pulse = 3 * math.sin(self.anim_timer * 4)
-                Color(0.55, 0.2, 0.15, 1)
-                Ellipse(pos=(x - 18, y - 4), size=(36, 36 + pulse))
-                Color(1, 0.6, 0.2, 1)
-                Ellipse(pos=(x - 6, y + 8), size=(12, 12))
-
-    def _vec_enemy_bullets(self):
-        Color(1, 0.5, 0.3, 1)
-        for b in self.enemy_bullets:
-            x = self.w2s(b["x"])
-            Ellipse(pos=(x - 7, b["y"] - 7), size=(14, 14))
-
-    def _vec_throne(self, room):
-        x = self.w2s(self.boss_home_x)
-
-        # Latar lengkungan batu di belakang singgasana (kedalaman "duduk di belakang")
-        Color(0.07, 0.06, 0.09, 1)
-        RoundedRectangle(pos=(x - 60, self.FLOOR_Y + 10), size=(220, 340),
-                          radius=[0, 0, 100, 100])
-        Color(0.1, 0.08, 0.13, 1)
-        RoundedRectangle(pos=(x - 40, self.FLOOR_Y + 20), size=(180, 300),
-                          radius=[0, 0, 90, 90])
-
-        # Dudukan singgasana
-        Color(0.13, 0.11, 0.15, 1)
-        Rectangle(pos=(x - 20, self.FLOOR_Y), size=(140, 20))
-
-        # Sandaran tinggi
-        Color(0.1, 0.08, 0.12, 1)
-        RoundedRectangle(pos=(x - 10, self.FLOOR_Y + 20), size=(120, 170), radius=[10])
-
-        # Sandaran tangan kiri/kanan
-        Color(0.12, 0.1, 0.14, 1)
-        Rectangle(pos=(x - 28, self.FLOOR_Y + 18), size=(18, 55))
-        Rectangle(pos=(x + 110, self.FLOOR_Y + 18), size=(18, 55))
-
-        Color(0.22, 0.2, 0.24, 1)
-        for i in range(5):
-            sx = x - 10 + i * 24
-            Triangle(points=[sx, self.FLOOR_Y + 190, sx + 16, self.FLOOR_Y + 190, sx + 8, self.FLOOR_Y + 222])
-
-    def _draw_boss_attacks(self):
-        if self.boss_state == "laser_telegraph":
-            alpha = 0.25 + 0.35 * self.boss_flash
-            Color(1, 0.2, 0.2, alpha)
-            Rectangle(pos=(0, self.FLOOR_Y - 10), size=(self.width, 4))
-
-        elif self.boss_state == "laser_active":
-            Color(0.75, 0.25, 1, 0.85)
-            Rectangle(pos=(0, self.FLOOR_Y - 10), size=(self.width, 110))
-            Color(1, 0.9, 1, 0.5)
-            for i in range(8):
-                px = (self.anim_timer * 300 + i * 90) % (self.width + 40) - 20
-                py = self.FLOOR_Y + 30 + 10 * math.sin(self.anim_timer * 6 + i)
-                Ellipse(pos=(px, py), size=(10, 10))
-
-        elif self.boss_state == "sword_telegraph":
-            # Garis diagonal merah (arah ayunan) - beda gaya dari laser horizontal
-            x = self.w2s(self.sword_target_x)
-            alpha = 0.35 + 0.4 * self.boss_flash
-            Color(1, 0.2, 0.2, alpha)
-            Line(points=[x - 90, self.height, x + 40, self.FLOOR_Y], width=6)
-            Line(points=[x - 40, self.height, x + 90, self.FLOOR_Y], width=6)
-            Color(1, 0.3, 0.2, alpha * 0.7)
-            Ellipse(pos=(x - 12, self.FLOOR_Y - 12), size=(24, 24))
-
-        elif self.boss_state == "sword_active":
-            # Tebasan pedang diagonal (bilah putih terang), bukan kotak lurus
-            x = self.w2s(self.sword_target_x)
-            Color(0.9, 0.95, 1, 0.95)
-            Line(points=[x - 90, self.height, x + 40, self.FLOOR_Y], width=10)
-            Color(0.6, 0.85, 1, 0.6)
-            Line(points=[x - 40, self.height, x + 90, self.FLOOR_Y], width=14)
-            # Percikan benturan di tanah
-            Color(1, 0.9, 0.6, 0.9)
-            for i in range(6):
-                ang = i / 6 * math.pi
-                ex = x + math.cos(ang) * 30
-                ey = self.FLOOR_Y + math.sin(ang) * 20
-                Ellipse(pos=(ex - 3, ey - 3), size=(6, 6))
-
-        if self.sword_stuck_x is not None:
-            if self._tex_stuck_sword():
-                return
-            sx = self.w2s(self.sword_stuck_x)
-            wiggle = 4 * math.sin(self.anim_timer * 25) if self.boss_pulling else 0
-
-            # Aura cahaya biar jelas kelihatan
-            glow = 0.4 + 0.3 * math.sin(self.anim_timer * 3)
-            Color(0.6, 0.85, 1, glow * 0.5)
-            Ellipse(pos=(sx - 30, self.FLOOR_Y - 10), size=(60, 40))
-
-            # Retakan tanah
-            Color(0.3, 0.28, 0.32, 1)
-            Line(points=[sx - 24, self.FLOOR_Y, sx - 8, self.FLOOR_Y + 6], width=3)
-            Line(points=[sx + 24, self.FLOOR_Y, sx + 10, self.FLOOR_Y + 5], width=3)
-
-            # Bilah pedang tertancap (lebih besar & terang)
-            Color(0.85, 0.9, 1, 1)
-            Line(points=[sx + wiggle, self.FLOOR_Y, sx + 10 + wiggle, self.FLOOR_Y + 140], width=9)
-            Color(1, 1, 1, 0.8)
-            Line(points=[sx + wiggle, self.FLOOR_Y + 10, sx + 8 + wiggle, self.FLOOR_Y + 135], width=3)
-
-            # Gagang pedang (cross-guard)
-            Color(0.6, 0.45, 0.15, 1)
-            Rectangle(pos=(sx - 18 + wiggle, self.FLOOR_Y + 118), size=(36, 12))
-            Ellipse(pos=(sx - 6 + wiggle, self.FLOOR_Y + 128), size=(20, 20))
-
-    def _vec_boss(self):
-        if self.boss_hp <= 0:
+    def skip_cutscene(self):
+        if self.mode != "cutscene":
             return
+        self.dialog = None
+        self.narr = None
+        cs = self.cs
+        cs["skip"] = True
+        for _ in range(2000):
+            if self.mode != "cutscene":
+                break
+            cs["block"] = None
+            cs["timer"] = 0
+            self._cs_run(0.0)
+            if cs["i"] >= len(cs["ops"]) and not cs["block"]:
+                break
+        cs["skip"] = False
 
-        x = self.w2s(self.boss_x)
-        telegraphing = self.boss_state in ("laser_telegraph", "sword_telegraph")
-        outline_alpha = self.boss_flash if telegraphing else 0
-        vulnerable = self.boss_state == "vulnerable"
+    def _update_cs(self, dt):
+        cs = self.cs
+        if not cs:
+            return
+        # fade
+        if cs["fade"] != cs["fade_to"]:
+            step = cs["fade_rate"] * dt
+            if abs(cs["fade_to"] - cs["fade"]) <= step:
+                cs["fade"] = cs["fade_to"]
+            else:
+                cs["fade"] += step if cs["fade_to"] > cs["fade"] else -step
+        # aktor
+        for a in cs["actors"].values():
+            if a.get("dur", 0) > 0:
+                a["t"] += dt
+                k = min(1.0, a["t"] / a["dur"])
+                a["x"] = a["x0"] + (a["tx"] - a["x0"]) * k
+                a["dy"] = a["dy0"] + (a["tdy"] - a["dy0"]) * k
+                if a.get("anim"):
+                    a["spr"] = a["anim"][int(a["t"] / 0.2) % len(a["anim"])]
+                if k >= 1.0:
+                    a["dur"] = 0
+        self._cs_run(dt)
 
-        # Duduk di kursi = badan naik sedikit ke atas dudukan; berdiri saat vulnerable
-        seat_offset = 0 if vulnerable else 18
-        y = self.boss_y + seat_offset
-
-        # Jubah ungu compang-camping
-        Color(0.22, 0.06, 0.28, 1)
-        Triangle(points=[x + 8, y + 140, x - 14, y + 35, x + 35, y + 90])
-        Triangle(points=[x + 92, y + 140, x + 116, y + 35, x + 70, y + 90])
-
-        # Badan/jubah utama
-        body_color = (0.55, 0.08, 0.6, 1) if vulnerable else (0.13, 0.11, 0.16, 1)
-        Color(*body_color)
-        RoundedRectangle(pos=(x, y), size=(100, 110), radius=[15, 15, 25, 25])
-
-        # Rusuk tulang
-        Color(0.9, 0.88, 0.8, 1)
-        for i in range(4):
-            ry = y + 38 + i * 14
-            Line(points=[x + 20, ry, x + 80, ry], width=3)
-
-        # Tengkorak
-        Color(0.92, 0.9, 0.82, 1)
-        Ellipse(pos=(x + 25, y + 108), size=(50, 46))
-        Rectangle(pos=(x + 35, y + 100), size=(30, 14))
-
-        # Mata menyala merah
-        eye_glow = 0.6 + 0.4 * self.boss_glow
-        Color(1, 0.15, 0.15, eye_glow)
-        Ellipse(pos=(x + 34, y + 128), size=(10, 10))
-        Ellipse(pos=(x + 56, y + 128), size=(10, 10))
-
-        # Mahkota
-        Color(0.85, 0.7, 0.2, 1)
-        Triangle(points=[x + 28, y + 152, x + 38, y + 152, x + 33, y + 172])
-        Triangle(points=[x + 45, y + 152, x + 55, y + 152, x + 50, y + 178])
-        Triangle(points=[x + 62, y + 152, x + 72, y + 152, x + 67, y + 172])
-        Rectangle(pos=(x + 26, y + 150), size=(48, 8))
-
-        # Pedang digenggam (kalau nggak lagi tertancap di tanah)
-        if self.sword_stuck_x is None:
-            Color(0.8, 0.82, 0.88, 1)
-            Line(points=[x + 95, y + 90, x + 132, y + 50], width=5)
-
-        if outline_alpha > 0:
-            Color(1, 1, 1, outline_alpha)
-            Line(rounded_rectangle=(x, y, 100, 110, 20), width=3)
-
-        if vulnerable:
-            Color(1, 0.9, 0.3, 0.7 + 0.3 * self.boss_glow)
-            Line(rounded_rectangle=(x - 4, y - 4, 108, 118, 22), width=3)
-
-        # HP bar
-        Color(0.15, 0.15, 0.15, 1)
-        Rectangle(pos=(x - 30, y + 180), size=(160, 12))
-        Color(0.8, 0.2, 0.85, 1)
-        Rectangle(pos=(x - 30, y + 180), size=(160 * (self.boss_hp / self.boss_max_hp), 12))
-
-        # Sisa waktu jendela lemah
-        if vulnerable:
-            Color(1, 0.9, 0.3, 1)
-            frac = max(0, self.boss_timer) / self.VULNERABLE_DURATION
-            Rectangle(pos=(x - 30, y + 196), size=(160 * frac, 6))
-
-    def _vec_player_trail(self):
-        for tr in self.trail:
-            x, y, facing, alpha = tr
-            xs = self.w2s(x)
-            Color(0.5, 0.8, 1, alpha)
-            RoundedRectangle(pos=(xs, y), size=(60, 90), radius=[10])
-
-    def _vec_player(self):
-        if self.invuln_timer > 0 and not self.is_dashing:
-            if int(self.invuln_timer * 12) % 2 == 0:
+    def _cs_run(self, dt):
+        cs = self.cs
+        skip = cs.get("skip")
+        # blokir yang punya timer
+        b = cs["block"]
+        if b in ("wait", "flash", "title", "act", "fade"):
+            cs["timer"] -= dt
+            if b == "fade" and cs["fade"] != cs["fade_to"] and not skip:
                 return
+            if b == "act" and any(a.get("dur", 0) > 0 for a in cs["actors"].values()) and not skip:
+                return
+            if cs["timer"] > 0 and b in ("wait", "flash", "title") and not skip:
+                if b == "title":
+                    cs["title"] = cs["title"]
+                return
+            cs["block"] = None
+            if b == "title":
+                cs["title"] = None
+        if cs["block"]:
+            return
+        guard = 0
+        while cs["i"] < len(cs["ops"]) and not cs["block"] and guard < 500:
+            guard += 1
+            op = cs["ops"][cs["i"]]
+            cs["i"] += 1
+            self._cs_op(op, skip)
+            if self.mode != "cutscene":
+                return
+        if cs["i"] >= len(cs["ops"]) and not cs["block"]:
+            self._end_cutscene()
 
-        x = self.w2s(self.player_x)
-        y = self.player_y
-        facing = self.facing
-
-        walk_cycle = math.sin(self.anim_timer * 10) if self.state == "run" else 0
-        idle_bounce = math.sin(self.anim_timer * 3) * 2 if self.state == "idle" else 0
-
-        # Jubah robek berjumbai (beberapa lapis, meniru kain sobek)
-        cape_sway = -facing * (14 + 8 * math.sin(self.anim_timer * 4))
-        Color(0.04, 0.04, 0.06, 1)
-        Triangle(points=[x + 20, y + 65, x + 14 + cape_sway * 0.6, y + 20, x + 32, y + 45])
-        Triangle(points=[x + 28, y + 72, x + 26 + cape_sway * 0.85, y + 28, x + 40, y + 55])
-        Triangle(points=[x + 34, y + 70, x + 32 + cape_sway, y + 5, x + 46, y + 50])
-
-        # Kaki
-        Color(0.06, 0.06, 0.08, 1)
-        leg_off = walk_cycle * 10
-        RoundedRectangle(pos=(x + 12, y - 2 + max(0, leg_off)), size=(14, 30), radius=[4])
-        RoundedRectangle(pos=(x + 34, y - 2 + max(0, -leg_off)), size=(14, 30), radius=[4])
-
-        # Badan zirah gelap
-        Color(0.08, 0.08, 0.11, 1)
-        RoundedRectangle(pos=(x, y + 20 + idle_bounce), size=(60, 55), radius=[8])
-
-        # Bahu berlapis baja (pauldron)
-        Color(0.15, 0.14, 0.17, 1)
-        Triangle(points=[x - 8, y + 66 + idle_bounce, x + 16, y + 80 + idle_bounce, x + 6, y + 53 + idle_bounce])
-        Triangle(points=[x + 44, y + 66 + idle_bounce, x + 68, y + 80 + idle_bounce, x + 54, y + 53 + idle_bounce])
-
-        # Tudung penuh menutupi kepala (tanpa wajah terlihat)
-        hood_color = (0.07, 0.07, 0.1, 1) if not self.is_dashing else (0.08, 0.22, 0.32, 1)
-        Color(*hood_color)
-        RoundedRectangle(pos=(x + 6, y + 62 + idle_bounce), size=(48, 30), radius=[16])
-        Triangle(points=[x + 12, y + 90 + idle_bounce, x + 48, y + 90 + idle_bounce, x + 30, y + 120 + idle_bounce])
-
-        # Mata menyala samar dalam bayangan tudung
-        eye_color = (1, 0.55, 0.15, 0.9) if self.melee_anim > 0 else (0.3, 0.75, 1, 0.85)
-        Color(*eye_color)
-        eye_x = x + 27 if facing > 0 else x + 15
-        Ellipse(pos=(eye_x, y + 79 + idle_bounce), size=(7, 5))
-
-        # --- Senjata ---
-        if self.melee_anim > 0:
-            progress = 1 - (self.melee_anim / 0.18)
-            reach = 25 + progress * 50
-            Color(0.75, 0.8, 0.85, 0.95)
-            Line(points=[x + 30 + facing * 15, y + 55,
-                         x + 30 + facing * reach, y + 35 + progress * 35], width=5)
-            Color(0.3, 0.22, 0.15, 1)
-            Ellipse(pos=(x + 30 + facing * 12 - 5, y + 50), size=(10, 10))
-        else:
-            gx = x + 40 if facing > 0 else x - 8
-            Color(0.15, 0.15, 0.17, 1)
-            Rectangle(pos=(gx, y + 45), size=(16, 8))
-
-            if self.gun_flash > 0:
-                flash_x = gx + (16 if facing > 0 else 0)
-                Color(1, 0.85, 0.3, 0.9)
-                Triangle(points=[flash_x, y + 49, flash_x + 14 * facing, y + 55, flash_x + 14 * facing, y + 43])
-
-    def _vec_player_bullets(self):
-        Color(1, 0.9, 0.4, 1)
-        r = self.BULLET_RADIUS
-        for atk in self.player_bullets:
-            x = self.w2s(atk["x"])
-            Ellipse(pos=(x - r, atk["y"] - r), size=(r * 2, r * 2))
-
-    def _vec_ui(self):
-        # Pip HP (mask) di kiri atas
-        pip_size = 22
-        gap = 8
-        for i in range(self.MAX_MASKS):
-            px = 20 + i * (pip_size + gap)
-            py = self.height - 44
-            if i < self.masks:
-                Color(0.9, 0.95, 1, 1)
+    def _cs_op(self, op, skip):
+        cs = self.cs
+        o = op["op"]
+        if o == "bg":
+            cs["theme"] = op["theme"]
+        elif o == "actors":
+            if "set" in op:
+                cs["actors"] = {}
+            for (aid, spr, x, flip) in op.get("set", []) + op.get("add", []):
+                cs["actors"][aid] = {"spr": spr, "x": x, "x0": x, "tx": x, "dy": 0, "dy0": 0, "tdy": 0,
+                                     "flip": flip, "dur": 0, "t": 0}
+        elif o == "act":
+            a = cs["actors"].get(op["id"])
+            if a:
+                if "spr" in op:
+                    a["spr"] = op["spr"]
+                if "flip" in op:
+                    a["flip"] = op["flip"]
+                a["anim"] = op.get("anim")
+                a["x0"], a["dy0"] = a["x"], a["dy"]
+                a["tx"] = op.get("x", a["x"])
+                a["tdy"] = op.get("dy", a["dy"])
+                dur = op.get("dur", 0)
+                if dur > 0 and not skip:
+                    a["dur"], a["t"] = dur, 0
+                    cs["block"] = "act"
+                    cs["timer"] = dur
+                else:
+                    a["x"], a["dy"], a["dur"] = a["tx"], a["tdy"], 0
+        elif o == "say":
+            if skip:
+                return
+            self.dialog = {"who": op["who"], "text": op["text"], "shown": 0.0}
+            cs["block"] = "say"
+        elif o == "narr":
+            if skip:
+                return
+            self.narr = {"text": op["text"], "shown": 0.0}
+            cs["block"] = "narr"
+        elif o == "title":
+            cs["title"] = (op["text"], op["sub"])
+            if not skip:
+                cs["block"] = "title"
+                cs["timer"] = 2.6
             else:
-                Color(0.25, 0.25, 0.3, 1)
-            RoundedRectangle(pos=(px, py), size=(pip_size, pip_size), radius=[5])
-            Color(1, 1, 1, 0.25)
-            Line(rounded_rectangle=(px, py, pip_size, pip_size, 5), width=1.2)
-
-        # Cooldown dash
-        bar_y = self.height - 70
-        Color(0.2, 0.2, 0.2, 1)
-        Rectangle(pos=(20, bar_y), size=(100, 8))
-        dash_ready = 1 - max(0, self.dash_cooldown) / self.DASH_COOLDOWN
-        Color(0.5, 0.85, 1, 1)
-        Rectangle(pos=(20, bar_y), size=(100 * dash_ready, 8))
-
-    def _draw_map(self):
-        panel_w, panel_h = min(560, self.width - 60), 340
-        px = (self.width - panel_w) / 2
-        py = (self.height - panel_h) / 2
-
-        Color(0.06, 0.06, 0.1, 0.95)
-        RoundedRectangle(pos=(px, py), size=(panel_w, panel_h), radius=[18])
-        Color(1, 1, 1, 0.15)
-        Line(rounded_rectangle=(px, py, panel_w, panel_h, 18), width=1.5)
-
-        n = len(self.room_order)
-        spacing = panel_w / (n + 1)
-        cy = py + panel_h / 2 + 20
-
-        for i, rid in enumerate(self.room_order):
-            cx = px + spacing * (i + 1)
-            is_here = rid == self.current_room
-            is_boss = self.rooms[rid].get("boss", False)
-
-            if is_here:
-                Color(1, 0.85, 0.3, 1)
-            elif is_boss:
-                Color(0.8, 0.25, 0.25, 1)
+                cs["title"] = None
+        elif o == "fade":
+            dur = op.get("dur", 0)
+            cs["fade_to"] = op["to"]
+            if dur <= 0 or skip:
+                cs["fade"] = op["to"]
             else:
-                Color(0.55, 0.6, 0.8, 1)
+                cs["fade_rate"] = abs(op["to"] - cs["fade"]) / dur
+                cs["block"] = "fade"
+        elif o == "wait":
+            if not skip:
+                cs["block"] = "wait"
+                cs["timer"] = op["dur"]
+        elif o == "flash":
+            self.flash_col, self.flash_t = op["color"], op["dur"]
+            if not skip:
+                cs["block"] = "flash"
+                cs["timer"] = op["dur"] * 0.8
+        elif o == "shake":
+            self.shake_t = op["dur"]
+        elif o == "call":
+            if op["fn"] == "transform":
+                self.skin = "dark"
+                self.unlocked["sword"] = True
+        elif o == "endtext":
+            cs["endtext"] = op["text"]
+            self.narr = {"text": op["text"], "shown": 0.0}
+            cs["block"] = "narr" if not skip else None
 
-            Ellipse(pos=(cx - 12, cy - 12), size=(24, 24))
-
-            if i < n - 1:
-                Color(0.4, 0.4, 0.5, 0.6)
-                Line(points=[cx + 12, cy, cx + spacing - 12, cy], width=2)
-
-    def _layout_ui(self):
-        self.left_button.pos = (20, 20)
-        self.right_button.pos = (145, 20)
-
-        gap = 15
-        row_gap = 12
-        bottom_y = 20
-        top_y = bottom_y + 95 + row_gap
-
-        self.gun_button.pos = (self.width - self.gun_button.width - 20, bottom_y)
-        self.melee_button.pos = (self.gun_button.x - gap - self.melee_button.width, bottom_y)
-        self.dash_button.pos = (self.width - self.dash_button.width - 20, top_y)
-        self.jump_button.pos = (self.dash_button.x - gap - self.jump_button.width, top_y)
-
-        self.map_button.pos = (self.width - self.map_button.width - 20, self.height - 70)
-
-        self.room_label.pos = (self.width / 2 - 200, self.height - 34)
-        self.notice_label.pos = (self.width / 2 - 250, self.height - 100)
-
-        self.status_label.center = (self.width / 2, self.height / 2 + 40)
-        self.retry_button.pos = (self.width / 2 - 110, self.height / 2 - 60)
-
-        self.map_close_button.pos = (self.width / 2 - 90, self.height / 2 - 170)
-
-    def on_size(self, *args):
-        self._layout_ui()
+    def _end_cutscene(self):
+        self.cs = None
+        self.dialog = None
+        self.narr = None
+        self.next_flow()
