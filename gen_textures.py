@@ -59,7 +59,7 @@ class Px:
         self.d = ImageDraw.Draw(self.im)
 
     def save(self, name):
-        self.im.save(os.path.join(OUT, name + ".png"))
+        self.im.save(os.path.join(OUT, name + ".png"), optimize=True)
 
 
 def shade(c, k):
@@ -662,6 +662,94 @@ def make_props():
     p.save("medal")
 
 
+def make_props2():
+    """Properti untuk area baru: Menara Pengawas, Katakomba, Jembatan."""
+    # lilin (2 frame)
+    for i in range(2):
+        p = Px(6, 12)
+        p.rect(1, 6, 4, 11, C(226, 220, 196))
+        p.rect(1, 6, 1, 9, C(250, 246, 226))
+        p.px(4, 8, C(190, 184, 160)); p.px(2, 11, C(190, 184, 160))
+        p.px(2, 5 - i, C(255, 200, 80)); p.px(3, 5 - i, C(255, 200, 80))
+        p.px(2, 4 - i, C(255, 240, 160)); p.px(3, 3, C(255, 150, 60))
+        p.outline()
+        p.save(f"candle_{i + 1}")
+    # peti mati batu
+    p = Px(30, 14)
+    p.rect(1, 6, 28, 13, C(98, 92, 96))
+    p.rect(1, 6, 28, 7, C(132, 126, 130))
+    p.rect(3, 2, 26, 6, C(120, 114, 118))
+    p.rect(3, 2, 26, 3, C(150, 144, 148))
+    p.rect(14, 3, 15, 5, C(60, 56, 62)); p.rect(12, 4, 17, 4, C(60, 56, 62))
+    p.rect(1, 12, 28, 13, C(64, 60, 66))
+    p.line(8, 8, 10, 12, C(60, 56, 62)); p.px(22, 9, C(70, 96, 64))
+    p.outline(); p.save("coffin")
+    # tumpukan tengkorak
+    p = Px(16, 10)
+    for (x, y) in ((1, 4), (7, 3), (4, 0), (10, 5)):
+        p.ell(x, y, x + 5, y + 5, C(186, 178, 160))
+        p.px(x + 1, y + 2, C(20, 16, 22)); p.px(x + 3, y + 2, C(20, 16, 22))
+        p.px(x + 2, y + 4, C(120, 112, 100))
+    p.rect(0, 8, 15, 9, C(150, 142, 126))
+    p.outline(); p.save("skull_pile")
+    # batu nisan
+    p = Px(12, 18)
+    p.rect(1, 5, 10, 17, C(110, 108, 118)); p.ell(1, 1, 10, 10, C(110, 108, 118))
+    p.rect(1, 5, 2, 17, C(138, 136, 148))
+    p.rect(5, 4, 6, 10, C(70, 68, 78)); p.rect(3, 6, 8, 7, C(70, 68, 78))
+    p.px(8, 15, C(70, 110, 70)); p.px(9, 14, C(70, 110, 70)); p.px(2, 16, C(70, 110, 70))
+    p.outline(); p.save("tombstone")
+    # menara pengawas runtuh
+    p = Px(32, 58)
+    p.rect(4, 14, 27, 57, C(104, 98, 96))
+    for y in range(14, 57, 6):
+        p.rect(4, y, 27, y, C(70, 66, 66))
+        for x in range(4 + (y // 6 % 2) * 4, 27, 8):
+            p.rect(x, y, x, y + 5, C(70, 66, 66))
+    p.rect(4, 14, 7, 57, C(132, 126, 122)); p.rect(24, 14, 27, 57, C(78, 74, 74))
+    p.poly([(2, 14), (6, 7), (10, 12), (15, 3), (20, 11), (25, 6), (29, 14)], C(104, 98, 96))
+    p.rect(12, 26, 19, 40, C(28, 24, 30)); p.rect(13, 24, 18, 26, C(28, 24, 30))
+    p.rect(13, 34, 18, 40, C(255, 190, 100)); p.rect(14, 35, 17, 39, C(255, 226, 150))
+    p.line(8, 44, 12, 52, C(56, 52, 54)); p.line(12, 52, 10, 56, C(56, 52, 54))
+    p.rect(15, 0, 15, 8, C(80, 60, 44)); p.poly([(16, 0), (23, 3), (16, 6)], C(150, 40, 50))
+    p.rect(2, 54, 6, 57, C(70, 110, 70))
+    p.outline(); p.save("tower_ruin")
+    # tiang lampu (2 frame)
+    for i in range(2):
+        p = Px(10, 42)
+        p.rect(4, 10, 5, 40, C(52, 54, 66)); p.rect(2, 38, 7, 41, C(70, 72, 86))
+        p.rect(2, 4, 7, 11, C(40, 42, 54)); p.rect(1, 3, 8, 4, C(70, 72, 86)); p.px(4, 1, C(70, 72, 86)); p.px(5, 1, C(70, 72, 86))
+        col = C(255, 214, 120) if i == 0 else C(255, 196, 96)
+        p.rect(3, 5, 6, 10, col); p.rect(4, 6, 5, 9, C(255, 244, 190))
+        p.outline(); p.save(f"lamp_post_{i + 1}")
+    # pohon mati
+    p = Px(32, 50)
+    wood = C(54, 42, 44); hi = C(84, 66, 64)
+    p.rect(13, 22, 18, 49, wood); p.rect(13, 22, 14, 49, hi)
+    for (x0, y0, x1, y1) in ((15, 30, 3, 14), (16, 26, 29, 8), (14, 38, 4, 30), (17, 36, 28, 26), (3, 14, 1, 6), (29, 8, 30, 2), (9, 22, 7, 14)):
+        p.line(x0, y0, x1, y1, wood); p.line(x0 + 1, y0, x1 + 1, y1, wood)
+    p.rect(11, 47, 20, 49, wood)
+    p.outline(); p.save("dead_tree")
+    # tong
+    p = Px(12, 15)
+    p.rect(1, 1, 10, 14, C(112, 78, 48)); p.rect(1, 1, 3, 14, C(144, 104, 64)); p.rect(8, 1, 10, 14, C(80, 56, 36))
+    p.rect(0, 3, 11, 4, C(90, 94, 108)); p.rect(0, 10, 11, 11, C(90, 94, 108))
+    p.outline(); p.save("barrel")
+    # reruntuhan
+    p = Px(22, 9)
+    for (x, y, w, h, c) in ((0, 4, 8, 5, C(110, 106, 110)), (6, 1, 9, 8, C(130, 126, 130)), (14, 4, 8, 5, C(96, 92, 98)), (9, 6, 6, 3, C(84, 80, 86))):
+        p.rect(x, y, x + w - 1, y + h - 1, c); p.rect(x, y, x + w - 1, y, shade(c, 1.25))
+    p.outline(); p.save("rubble")
+    # pagar jembatan (diulang)
+    p = Px(16, 12)
+    p.rect(0, 0, 15, 2, C(150, 154, 176)); p.rect(0, 2, 15, 2, C(96, 100, 124))
+    for x in (1, 9):
+        p.rect(x, 3, x + 3, 9, C(116, 120, 144)); p.rect(x, 3, x, 9, C(150, 154, 176))
+        p.rect(x + 1, 5, x + 2, 7, C(70, 74, 96))
+    p.rect(0, 10, 15, 11, C(100, 104, 128))
+    p.save("railing")
+
+
 # =================================================================
 # TEMA DUNIA: langit, latar jauh/dekat, lantai, platform
 # =================================================================
@@ -678,6 +766,12 @@ THEMES = {
                  floor=(104, 96, 120), floor2=(66, 58, 80), top=(150, 140, 170), plat=(120, 110, 140)),
     "throne": dict(sky=((20, 8, 20), (60, 20, 40)), wall=(86, 40, 56), far=(66, 28, 46), near=(40, 16, 30),
                    floor=(110, 96, 110), floor2=(70, 56, 70), top=(170, 36, 56), plat=(130, 100, 90)),
+    "watchtower": dict(sky=((14, 14, 34), (150, 86, 70)), wall=(64, 58, 56), far=(52, 44, 60), near=(26, 24, 32),
+                       floor=(84, 72, 52), floor2=(56, 48, 38), top=(118, 124, 64), plat=(100, 86, 66)),
+    "catacomb": dict(sky=((6, 6, 12), (26, 20, 34)), wall=(70, 64, 66), far=(40, 36, 44), near=(24, 20, 28),
+                     floor=(74, 68, 72), floor2=(48, 44, 50), top=(132, 124, 120), plat=(96, 90, 92)),
+    "bridge": dict(sky=((6, 10, 30), (70, 76, 130)), wall=(90, 94, 116), far=(44, 52, 92), near=(26, 30, 54),
+                   floor=(100, 104, 124), floor2=(60, 64, 84), top=(160, 166, 186), plat=(118, 122, 146)),
     "burn": dict(sky=((40, 8, 8), (240, 120, 40)), wall=(80, 30, 24), far=(90, 30, 20), near=(40, 14, 14),
                  floor=(60, 40, 40), floor2=(40, 26, 28), top=(200, 80, 30), plat=(90, 60, 50)),
 }
@@ -788,6 +882,81 @@ def theme_art(name, T):
         for x0 in range(0, 256, 64):
             near.ell(x0, 0, x0 + 90, 30, C(30, 14, 14))
             near.ell(x0 + 30, 10, x0 + 110, 40, C(40, 18, 16))
+    elif name == "watchtower":
+        import math as _m
+        for x in range(256):
+            h = 92 + int(8 * _m.sin(x / 256 * 6.2832 * 2) + 5 * _m.sin(x / 256 * 6.2832 * 5))
+            far.rect(x, h, x, 127, fc)
+        for x0 in (28, 150):
+            far.rect(x0, 48, x0 + 22, 100, shade(fc, 0.8))
+            far.poly([(x0, 48), (x0 + 5, 41), (x0 + 9, 48), (x0 + 14, 39), (x0 + 22, 48)], shade(fc, 0.8))
+            far.rect(x0 + 8, 62, x0 + 12, 72, C(255, 190, 100))
+            far.rect(x0 + 17, 28, x0 + 17, 42, shade(fc, 0.7))
+            far.poly([(x0 + 18, 28), (x0 + 24, 31), (x0 + 18, 34)], C(150, 40, 50))
+        for x0 in range(12, 256, 36):
+            far.line(x0, 100, x0, 66, shade(fc, 0.7))
+            far.line(x0, 82, x0 - 6, 74, shade(fc, 0.7))
+            far.line(x0, 76, x0 + 6, 68, shade(fc, 0.7))
+        for x0 in (20, 95, 170, 232):
+            near.rect(x0, 40, x0 + 5, 127, nc)
+            near.line(x0 + 2, 54, x0 - 14, 36, nc)
+            near.line(x0 + 3, 66, x0 + 18, 44, nc)
+            near.line(x0 - 14, 36, x0 - 20, 30, nc)
+            near.line(x0 + 18, 44, x0 + 24, 40, nc)
+        for x0 in (60, 200):
+            near.rect(x0, 92, x0 + 22, 127, nc)
+            near.poly([(x0, 92), (x0 + 6, 84), (x0 + 11, 92), (x0 + 16, 86), (x0 + 22, 92)], nc)
+        for x in range(0, 256, 3):
+            near.line(x, 127, x + rnd.randint(-2, 2), 127 - rnd.randint(6, 18), nc)
+    elif name == "catacomb":
+        far.rect(0, 0, 255, 127, shade(fc, 0.9))
+        for row in range(0, 128, 8):
+            for bx in range(0, 256, 16):
+                off = 8 if (row // 8) % 2 else 0
+                far.rect(bx + off, row, bx + off + 14, row + 6, shade(wc, rnd.uniform(0.6, 0.8)))
+        for gx in range(0, 256, 32):
+            for gy in range(14, 100, 28):
+                far.rect(gx + 6, gy, gx + 24, gy + 20, C(8, 6, 10))
+                far.rect(gx + 6, gy, gx + 24, gy, C(70, 64, 70))
+                far.ell(gx + 11, gy + 5, gx + 19, gy + 13, C(150, 142, 126))
+                far.rect(gx + 12, gy + 8, gx + 13, gy + 9, C(8, 6, 10))
+                far.rect(gx + 17, gy + 8, gx + 18, gy + 9, C(8, 6, 10))
+                far.rect(gx + 13, gy + 13, gx + 17, gy + 15, C(130, 122, 108))
+        for x0 in range(0, 256, 128):
+            near.rect(x0 + 6, 0, x0 + 30, 127, nc)
+            for yy in range(8, 120, 20):
+                near.rect(x0 + 4, yy, x0 + 32, yy + 3, shade(nc, 1.5))
+            near.rect(x0 + 2, 0, x0 + 34, 6, shade(nc, 1.6))
+            for k in range(0, 18, 3):
+                near.line(x0 + 34, 6 + k // 2, x0 + 34 + 22 - k, 6 + k, C(150, 146, 156))
+            near.line(x0 + 72, 0, x0 + 72, 40, shade(wc, 1.3))
+            near.rect(x0 + 70, 40, x0 + 74, 44, shade(wc, 1.3))
+    elif name == "bridge":
+        for x in range(0, 256, 2):
+            if rnd.random() < 0.18:
+                far.px(x, rnd.randint(4, 44), C(220, 224, 255))
+        for x0 in (40, 120, 196):
+            hgt = rnd.randint(40, 60)
+            far.rect(x0, 100 - hgt, x0 + 26, 100, fc)
+            for k in range(4):
+                far.rect(x0 + k * 7, 100 - hgt - 5, x0 + k * 7 + 3, 100 - hgt, fc)
+            far.poly([(x0 + 4, 100 - hgt - 5), (x0 + 13, 100 - hgt - 24), (x0 + 22, 100 - hgt - 5)], shade(fc, 0.85))
+            far.rect(x0 + 11, 100 - hgt + 12, x0 + 14, 100 - hgt + 20, C(255, 200, 110))
+        far.rect(0, 100, 255, 127, shade(fc, 0.55))
+        for y in range(102, 127, 3):
+            for x in range(rnd.randint(0, 6), 256, 14):
+                far.rect(x, y, x + rnd.randint(3, 8), y, C(90, 110, 190))
+        for x0 in (46, 126, 202):
+            far.rect(x0 + 11, 104, x0 + 14, 120, C(255, 200, 110))
+        import math as _m
+        for x0 in range(0, 256, 64):
+            pts = [(x0 + k, 18 + int(30 * (1 - ((k - 32) / 32.0) ** 2))) for k in range(0, 65, 2)]
+            for a, b in zip(pts, pts[1:]):
+                near.line(a[0], a[1], b[0], b[1], nc)
+            near.line(x0, 18, x0, 127, nc)
+        for x0 in range(0, 256, 128):
+            near.rect(x0 + 60, 6, x0 + 72, 127, shade(nc, 1.3))
+            near.rect(x0 + 57, 6, x0 + 75, 11, shade(nc, 1.7))
     far.save(f"far_{name}")
     near.save(f"near_{name}")
 
@@ -803,6 +972,29 @@ def theme_art(name, T):
         fl.rect(0, y, 15, y, shade(base, 0.7))
     fl.rect(0, 0, 15, 2, T["top"] + (255,))
     fl.rect(0, 3, 15, 3, shade(T["top"] + (255,), 0.6))
+    if name == "bridge":
+        stone = T["floor"] + (255,)
+        fl = Px(16, 32, shade(stone, 0.55))
+        fl.rect(0, 0, 15, 7, stone)
+        fl.rect(0, 0, 15, 2, T["top"] + (255,))
+        fl.rect(0, 7, 15, 7, shade(stone, 0.6))
+        fl.rect(7, 3, 7, 6, shade(stone, 0.7))
+        fl.rect(3, 8, 12, 31, C(14, 22, 54))              # lubang lengkungan, air gelap di bawah
+        fl.ell(3, 8, 12, 17, C(14, 22, 54))
+        fl.rect(3, 22, 12, 31, C(24, 40, 96))
+        for yy in (24, 27, 30):
+            fl.rect(4 + (yy % 3), yy, 8 + (yy % 3), yy, C(70, 96, 170))
+        fl.rect(0, 8, 2, 31, shade(stone, 0.75))
+        fl.rect(13, 8, 15, 31, shade(stone, 0.5))
+        fl.px(3, 8, shade(stone, 0.75)); fl.px(12, 8, shade(stone, 0.5))
+    if name == "catacomb":
+        for (x, y) in ((3, 14), (10, 22), (6, 28), (12, 12)):
+            fl.rect(x, y, x + 2, y, C(160, 152, 136))
+            fl.px(x, y + 1, C(160, 152, 136))
+    if name == "watchtower":
+        for x in range(0, 16, 2):
+            fl.px(x, 0, C(70, 92, 44))
+            fl.px(x + 1, 1, C(60, 80, 40))
     fl.save(f"floor_{name}")
     # --- platform 16 x 8 ---
     pl = Px(16, 8)
@@ -842,6 +1034,7 @@ if __name__ == "__main__":
     make_humans()
     make_creatures_fx()
     make_props()
+    make_props2()
     make_scenery()
     make_icon()
     print("Selesai:", len(os.listdir(OUT)), "file ->", OUT)

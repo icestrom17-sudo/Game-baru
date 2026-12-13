@@ -759,7 +759,9 @@ class DarkKnightGame(Renderer, Widget):
         elif self.mode == "cutscene":
             self._update_cs(dt)
 
-        self._layout_ui()
+        if (self.width, self.height) != getattr(self, "_last_size", None):
+            self._last_size = (self.width, self.height)
+            self._layout_ui()
         self._sync_ui()
         self.draw_game()
 

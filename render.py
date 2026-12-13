@@ -27,7 +27,7 @@ def load_textures():
             t = CoreImage(os.path.join(ASSET_DIR, fn)).texture
             t.mag_filter = "nearest"
             t.min_filter = "nearest"
-            if name.startswith(("floor_", "plat_", "far_", "near_")):
+            if name.startswith(("floor_", "plat_", "far_", "near_", "railing")):
                 t.wrap = "repeat"
             tex[name] = t
         except Exception as e:
@@ -172,8 +172,13 @@ class Renderer:
                 self._rect(X, FL + 190, w, 4, (0.0, 0.0, 0.05, 0.3))
 
         # props
+        if room["theme"] == "bridge":
+            u0 = cam / 64.0
+            self._tile("railing", 0, FL, W, 48, u0, u0 + W / 64.0)
         for (name, x, y) in room["props"]:
-            self._draw_prop(name, sx(x), FL + y)
+            X = sx(x)
+            if -300 < X < W + 300:
+                self._draw_prop(name, X, FL + y)
 
         # tuas
         for i in room["interacts"]:
@@ -241,6 +246,14 @@ class Renderer:
             Ellipse(pos=(x - 70, y - 20), size=(140, 140))
             self._blit_px(name, x - 16, y)
             return
+        if name.startswith("candle"):
+            name = "candle_%d" % (int(self.t * 7) % 2 + 1)
+            Color(1, 0.8, 0.4, 0.12)
+            Ellipse(pos=(x - 45, y - 10), size=(90, 90))
+        elif name.startswith("lamp_post"):
+            name = "lamp_post_%d" % (int(self.t * 5) % 2 + 1)
+            Color(1, 0.82, 0.45, 0.10)
+            Ellipse(pos=(x - 90, y + 40), size=(180, 150))
         if name == "chain_wall" and self.flags.get("chain_broken"):
             name = "chain_broken"
         t = self.tex.get(name)

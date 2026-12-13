@@ -16,7 +16,12 @@ FLOW = [
     ("cs", "ch2_morwen"),
     ("room", "forest"),
     ("cs", "ch3_intro"),
+    ("room", "watchtower"),
     ("room", "village"),
+    ("cs", "ch3_revelation"),
+    ("room", "catacomb"),
+    ("cs", "ch3_resolve"),
+    ("room", "bridge"),
     ("room", "gate"),
     ("room", "palace"),
     ("room", "arena"),
@@ -106,6 +111,37 @@ CUTSCENES = {
         {"op": "say", "who": "MORWEN", "text": "Bangkitlah... Dark Knight."},
         {"op": "narr", "text": "Dari abu pengkhianatan,\nDark Knight lahir."},
         {"op": "fade", "to": 1.0, "dur": 1.0},
+    ],
+    "ch3_revelation": [
+        {"op": "bg", "theme": "village"},
+        {"op": "actors", "set": [
+            ("aldric", "dark_idle", 0.22, False),
+            ("morwen", "morwen_idle", 0.82, True),
+        ]},
+        {"op": "title", "text": "BAB 3", "sub": "RAHASIA DI BALIK MAHKOTA"},
+        {"op": "fade", "to": 0.0, "dur": 1.0},
+        {"op": "say", "who": "WARGA", "text": "Kael bukan hanya merebut tahta. Ia memerintahkan pasukannya membungkam siapa pun yang mengetahui rencananya."},
+        {"op": "say", "who": "ALDRIC", "text": "Jadi semua ini lebih besar dari sekadar ambisi seorang pangeran."},
+        {"op": "say", "who": "MORWEN", "text": "Di bawah kapel tua ada lorong menuju sisi dalam istana. Tapi tempat itu menyimpan sesuatu yang bahkan para raja tak berani sentuh."},
+        {"op": "say", "who": "ALDRIC", "text": "Aku tidak membutuhkan peringatan. Tunjukkan jalannya."},
+        {"op": "say", "who": "MORWEN", "text": "Ingat, Aldric. Kekuatan yang kau terima selalu meminta balasan."},
+        {"op": "say", "who": "ALDRIC", "text": "Aku sudah kehilangan segalanya."},
+        {"op": "narr", "text": "Namun jauh di dalam dirinya,\nAldric mulai merasakan bahwa kekuatan itu\ntidak pernah benar-benar gratis."},
+        {"op": "fade", "to": 1.0, "dur": 0.9},
+    ],
+    "ch3_resolve": [
+        {"op": "bg", "theme": "catacomb"},
+        {"op": "actors", "set": [
+            ("aldric", "dark_idle", 0.30, False),
+            ("morwen", "morwen_idle", 0.78, True),
+        ]},
+        {"op": "fade", "to": 0.0, "dur": 0.8},
+        {"op": "say", "who": "MORWEN", "text": "Lorong ini akan membawamu ke halaman belakang istana."},
+        {"op": "say", "who": "ALDRIC", "text": "Setelah semua yang kulalui, tak ada gerbang yang bisa menghentikanku."},
+        {"op": "say", "who": "MORWEN", "text": "Jangan salah mengira dendam sebagai keadilan. Kau masih bisa berhenti."},
+        {"op": "say", "who": "ALDRIC", "text": "Berhenti sekarang berarti membiarkan pengkhianatan itu menang."},
+        {"op": "narr", "text": "Aldric melangkah menuju istana.\nDi belakangnya, bayangan Morwen menghilang."},
+        {"op": "fade", "to": 1.0, "dur": 0.9},
     ],
     "ch3_intro": [
         {"op": "bg", "theme": "village"},
@@ -278,6 +314,94 @@ ROOMS = {
              "lines": [("MORWEN", "Mereka akan datang. Tunjukkan aura ketakutanmu. Tekan AURA!")]},
         ],
         "exit": {"x": 4440, "open_when": "flag:aura_used"},
+    },
+    # ---------------------------------------------------------- BAB 3: JEJAK PENGKHIANATAN
+    "watchtower": {
+        "name": "Menara Pengawas Tua", "theme": "watchtower", "w": 3900, "start": 160,
+        "title": "BAB 3: JEJAK PENGKHIANATAN",
+        "goals": [("cleared", "Kalahkan pasukan pengintai Kael"),
+                  ("always", "Capai jalan menuju desa")],
+        "platforms": [(850, 170, 180), (1750, 210, 220), (2750, 170, 180)],
+        "props": [("campfire_1", 420, 0), ("crate", 1250, 0), ("crate", 2500, 0),
+                   ("dead_tree", 230, 0), ("tower_ruin", 1000, 0), ("barrel", 1330, 0), ("dead_tree", 1560, 0),
+                   ("rubble", 700, 0), ("dead_tree", 2080, 0), ("rubble", 2780, 0), ("dead_tree", 3080, 0),
+                   ("tower_ruin", 3480, 0)]
+                 + torches([650, 1450, 2250, 3200], 120),
+        "campfires": [420],
+        "enemies": [
+            S("soldier_a", 1050, 900, 1250), S("soldier_a", 1550, 1400, 1800),
+            S("soldier_a", 2350, 2200, 2600), S("soldier_a", 3000, 2800, 3300),
+            A(1800, 210), A(2850, 170),
+        ],
+        "triggers": [
+            {"x": 700, "once": True, "lines": [
+                ("ALDRIC", "Jejak mereka masih baru. Kael mengirim pengintai untuk memastikan tak ada yang lolos."),
+                ("ALDRIC", "Kalau mereka menjaga jalan ini, berarti ada sesuatu yang ingin disembunyikan.")
+            ]},
+            {"x": 2600, "once": True, "lines": [
+                ("PRAJURIT", "Kami diperintahkan membakar catatan lama! Jangan biarkan dia mendekat!"),
+                ("ALDRIC", "Catatan apa? Apa yang sebenarnya Kael sembunyikan?")
+            ]},
+        ],
+        "exit": {"x": 3820, "open_when": "cleared"},
+    },
+    # ---------------------------------------------------------- BAB 3: JALAN BAWAH TANAH
+    "catacomb": {
+        "name": "Katakomba Kapel Tua", "theme": "catacomb", "w": 3900, "start": 150,
+        "title": "KATAKOMBA KAPEL TUA",
+        "goals": [("wall_open:cat_gate", "Temukan dan aktifkan dua tuas kuno"),
+                  ("cleared", "Kalahkan penjaga lorong"),
+                  ("always", "Keluar melalui lorong rahasia")],
+        "walls": [{"id": "cat_gate", "x": 3500, "w": 55, "h": 260, "sprite": "gate"}],
+        "platforms": [(950, 145, 160), (1450, 215, 280), (2250, 150, 170), (2750, 215, 250)],
+        "props": [("campfire_1", 500, 0), ("crate", 600, 0), ("crate", 1850, 0), ("crate", 3100, 0),
+                   ("tombstone", 280, 0), ("skull_pile", 780, 0), ("candle_1", 880, 0), ("coffin", 1250, 0),
+                   ("candle_1", 1500, 0), ("skull_pile", 1700, 0), ("coffin", 2050, 0), ("candle_1", 2400, 0),
+                   ("skull_pile", 2500, 0), ("tombstone", 2900, 0), ("candle_1", 3000, 0), ("coffin", 3700, 0)]
+                 + torches([350, 1100, 2050, 2600, 3300]),
+        "interacts": [
+            {"kind": "lever", "x": 800, "id": "C1", "label": "AKTIFKAN TUAS 1"},
+            {"kind": "lever", "x": 3200, "id": "C2", "label": "AKTIFKAN TUAS 2"},
+        ],
+        "levers_open": {"wall": "cat_gate", "need": ["C1", "C2"]},
+        "campfires": [500],
+        "enemies": [
+            S("soldier_b", 1300, 1100, 1550), S("soldier_b", 2450, 2250, 2700),
+            S("soldier_b", 2950, 2800, 3200),
+        ],
+        "triggers": [
+            {"x": 1750, "once": True, "lines": [
+                ("ALDRIC", "Lambang kerajaan... lorong ini dibangun jauh sebelum Eldoria berdiri."),
+                ("ALDRIC", "Apa yang disembunyikan para raja di bawah kapel?")
+            ]},
+        ],
+        "exit": {"x": 3780, "open_when": "wall_open:cat_gate"},
+    },
+    # ---------------------------------------------------------- BAB 3: JALAN MENUJU ISTANA
+    "bridge": {
+        "name": "Jembatan Menuju Istana", "theme": "bridge", "w": 4100, "start": 150,
+        "title": "JEMBATAN TERAKHIR",
+        "goals": [("cleared", "Kalahkan pasukan terakhir Kael"),
+                  ("always", "Seberangi jembatan menuju istana")],
+        "walls": [{"id": "bridge_gate", "x": 3900, "w": 50, "h": 280, "sprite": "gate", "open_when": "cleared"}],
+        "platforms": [(900, 180, 190), (1900, 220, 190), (2900, 180, 190)],
+        "props": [("campfire_1", 350, 0), ("banner", 700, 150), ("banner", 1600, 150), ("banner", 2600, 150),
+                   ("lamp_post_1", 480, 0), ("lamp_post_1", 1250, 0), ("lamp_post_1", 2200, 0),
+                   ("lamp_post_1", 3200, 0), ("rubble", 1450, 0), ("barrel", 2700, 0), ("barrel", 2760, 0)],
+        "campfires": [350],
+        "enemies": [
+            S("soldier_b", 1100, 900, 1350), S("soldier_b", 1700, 1500, 1950),
+            S("soldier_b", 2450, 2250, 2700), S("soldier_b", 3150, 2950, 3400),
+            A(1900, 220), A(3000, 180),
+        ],
+        "triggers": [
+            {"x": 500, "once": True, "lines": [
+                ("PRAJURIT", "Aldric! Kael memerintahkan kami menghentikanmu!"),
+                ("ALDRIC", "Kalian masih punya kesempatan untuk menyingkir."),
+                ("PRAJURIT", "Kami tak bisa melawan perintah raja!")
+            ]},
+        ],
+        "exit": {"x": 4000, "open_when": "wall_open:bridge_gate"},
     },
     # ---------------------------------------------------------- BAB 3
     "village": {
