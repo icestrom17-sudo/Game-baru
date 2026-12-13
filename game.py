@@ -692,6 +692,8 @@ class DarkKnightGame(Renderer, Widget):
             if i.get("req") and not self._cond(i["req"]):
                 continue
             d = abs(self.px - i["x"])
+            if abs(self.py - self.FLOOR) > 70:      # benda di lantai: pemain harus berdiri di lantai
+                continue
             if d < 95 and d < bd:
                 best, bd = i, d
         return best
@@ -1114,9 +1116,27 @@ class DarkKnightGame(Renderer, Widget):
                                    "vx": 470 * e["face"], "vy": 0, "w": 50, "h": 14, "dmg": 1, "life": 2.5,
                                    "flip": e["face"] < 0})
 
+    def _guard_sees(self, e, hidden):
+        """Penjaga hanya melihat ke arah depannya, dan tidak melihat yang berada
+        jauh di atas/bawahnya (misalnya di pijakan tinggi) atau yang bersembunyi di bayangan."""
+        dx = self.px - e["x"]
+        if abs(self.py - e["y"]) >= 90:
+            return False
+        if abs(dx) < 55:
+            return True
+        return abs(dx) < 280 and (dx > 0) == (e["face"] > 0) and not hidden
+
     def _ai_guard(self, e, dt, hidden):
         if e["state"] == "alert":
             e["t"] -= dt
+            if self._guard_sees(e, hidden):
+                e["lost"] = 0.0
+            else:
+                e["lost"] = e.get("lost", 0.0) + dt
+                if e["lost"] > 0.3:          # pemain lolos: masuk bayangan / naik / menjauh
+                    e["state"] = "patrol"
+                    self.fx.append({"k": "burst", "x": e["x"], "y": e["y"] + 110, "t": 0.0, "dur": 0.3, "col": (0.7, 0.7, 0.8)})
+                    return
             if e["t"] <= 0 and not self.game_over:
                 self.game_over = "TERTANGKAP!"
             return
@@ -1128,17 +1148,10 @@ class DarkKnightGame(Renderer, Widget):
         elif e["x"] < a:
             e["dir"] = 1
         e["face"] = e["dir"]
-        dx = self.px - e["x"]
-        dy = abs(self.py - e["y"])
-        seen = False
-        if dy < 90:
-            if abs(dx) < 330 and (dx > 0) == (e["face"] > 0) and not hidden:
-                seen = True
-            if abs(dx) < 55:
-                seen = True
-        if seen and self.invuln <= 0:
+        if self.invuln <= 0 and self._guard_sees(e, hidden):
             e["state"] = "alert"
-            e["t"] = 0.8
+            e["t"] = 1.0
+            e["lost"] = 0.0
             self.fx.append({"k": "burst", "x": e["x"], "y": e["y"] + 110, "t": 0.0, "dur": 0.4, "col": (1, 0.3, 0.3)})
 
     def _ai_shade(self, e, dt):
