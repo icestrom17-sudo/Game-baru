@@ -16,12 +16,7 @@ FLOW = [
     ("cs", "ch2_morwen"),
     ("room", "forest"),
     ("cs", "ch3_intro"),
-    ("room", "watchtower"),
     ("room", "village"),
-    ("cs", "ch3_revelation"),
-    ("room", "catacomb"),
-    ("cs", "ch3_resolve"),
-    ("room", "bridge"),
     ("room", "gate"),
     ("room", "palace"),
     ("room", "arena"),
@@ -111,37 +106,6 @@ CUTSCENES = {
         {"op": "say", "who": "MORWEN", "text": "Bangkitlah... Dark Knight."},
         {"op": "narr", "text": "Dari abu pengkhianatan,\nDark Knight lahir."},
         {"op": "fade", "to": 1.0, "dur": 1.0},
-    ],
-    "ch3_revelation": [
-        {"op": "bg", "theme": "village"},
-        {"op": "actors", "set": [
-            ("aldric", "dark_idle", 0.22, False),
-            ("morwen", "morwen_idle", 0.82, True),
-        ]},
-        {"op": "title", "text": "BAB 3", "sub": "RAHASIA DI BALIK MAHKOTA"},
-        {"op": "fade", "to": 0.0, "dur": 1.0},
-        {"op": "say", "who": "WARGA", "text": "Kael bukan hanya merebut tahta. Ia memerintahkan pasukannya membungkam siapa pun yang mengetahui rencananya."},
-        {"op": "say", "who": "ALDRIC", "text": "Jadi semua ini lebih besar dari sekadar ambisi seorang pangeran."},
-        {"op": "say", "who": "MORWEN", "text": "Di bawah kapel tua ada lorong menuju sisi dalam istana. Tapi tempat itu menyimpan sesuatu yang bahkan para raja tak berani sentuh."},
-        {"op": "say", "who": "ALDRIC", "text": "Aku tidak membutuhkan peringatan. Tunjukkan jalannya."},
-        {"op": "say", "who": "MORWEN", "text": "Ingat, Aldric. Kekuatan yang kau terima selalu meminta balasan."},
-        {"op": "say", "who": "ALDRIC", "text": "Aku sudah kehilangan segalanya."},
-        {"op": "narr", "text": "Namun jauh di dalam dirinya,\nAldric mulai merasakan bahwa kekuatan itu\ntidak pernah benar-benar gratis."},
-        {"op": "fade", "to": 1.0, "dur": 0.9},
-    ],
-    "ch3_resolve": [
-        {"op": "bg", "theme": "catacomb"},
-        {"op": "actors", "set": [
-            ("aldric", "dark_idle", 0.30, False),
-            ("morwen", "morwen_idle", 0.78, True),
-        ]},
-        {"op": "fade", "to": 0.0, "dur": 0.8},
-        {"op": "say", "who": "MORWEN", "text": "Lorong ini akan membawamu ke halaman belakang istana."},
-        {"op": "say", "who": "ALDRIC", "text": "Setelah semua yang kulalui, tak ada gerbang yang bisa menghentikanku."},
-        {"op": "say", "who": "MORWEN", "text": "Jangan salah mengira dendam sebagai keadilan. Kau masih bisa berhenti."},
-        {"op": "say", "who": "ALDRIC", "text": "Berhenti sekarang berarti membiarkan pengkhianatan itu menang."},
-        {"op": "narr", "text": "Aldric melangkah menuju istana.\nDi belakangnya, bayangan Morwen menghilang."},
-        {"op": "fade", "to": 1.0, "dur": 0.9},
     ],
     "ch3_intro": [
         {"op": "bg", "theme": "village"},
@@ -315,94 +279,6 @@ ROOMS = {
         ],
         "exit": {"x": 4440, "open_when": "flag:aura_used"},
     },
-    # ---------------------------------------------------------- BAB 3: JEJAK PENGKHIANATAN
-    "watchtower": {
-        "name": "Menara Pengawas Tua", "theme": "watchtower", "w": 3900, "start": 160,
-        "title": "BAB 3: JEJAK PENGKHIANATAN",
-        "goals": [("cleared", "Kalahkan pasukan pengintai Kael"),
-                  ("always", "Capai jalan menuju desa")],
-        "platforms": [(850, 170, 180), (1750, 210, 220), (2750, 170, 180)],
-        "props": [("campfire_1", 420, 0), ("crate", 1250, 0), ("crate", 2500, 0),
-                   ("dead_tree", 230, 0), ("tower_ruin", 1000, 0), ("barrel", 1330, 0), ("dead_tree", 1560, 0),
-                   ("rubble", 700, 0), ("dead_tree", 2080, 0), ("rubble", 2780, 0), ("dead_tree", 3080, 0),
-                   ("tower_ruin", 3480, 0)]
-                 + torches([650, 1450, 2250, 3200], 120),
-        "campfires": [420],
-        "enemies": [
-            S("soldier_a", 1050, 900, 1250), S("soldier_a", 1550, 1400, 1800),
-            S("soldier_a", 2350, 2200, 2600), S("soldier_a", 3000, 2800, 3300),
-            A(1800, 210), A(2850, 170),
-        ],
-        "triggers": [
-            {"x": 700, "once": True, "lines": [
-                ("ALDRIC", "Jejak mereka masih baru. Kael mengirim pengintai untuk memastikan tak ada yang lolos."),
-                ("ALDRIC", "Kalau mereka menjaga jalan ini, berarti ada sesuatu yang ingin disembunyikan.")
-            ]},
-            {"x": 2600, "once": True, "lines": [
-                ("PRAJURIT", "Kami diperintahkan membakar catatan lama! Jangan biarkan dia mendekat!"),
-                ("ALDRIC", "Catatan apa? Apa yang sebenarnya Kael sembunyikan?")
-            ]},
-        ],
-        "exit": {"x": 3820, "open_when": "cleared"},
-    },
-    # ---------------------------------------------------------- BAB 3: JALAN BAWAH TANAH
-    "catacomb": {
-        "name": "Katakomba Kapel Tua", "theme": "catacomb", "w": 3900, "start": 150,
-        "title": "KATAKOMBA KAPEL TUA",
-        "goals": [("wall_open:cat_gate", "Temukan dan aktifkan dua tuas kuno"),
-                  ("cleared", "Kalahkan penjaga lorong"),
-                  ("always", "Keluar melalui lorong rahasia")],
-        "walls": [{"id": "cat_gate", "x": 3500, "w": 55, "h": 260, "sprite": "gate"}],
-        "platforms": [(950, 145, 160), (1450, 215, 280), (2250, 150, 170), (2750, 215, 250)],
-        "props": [("campfire_1", 500, 0), ("crate", 600, 0), ("crate", 1850, 0), ("crate", 3100, 0),
-                   ("tombstone", 280, 0), ("skull_pile", 780, 0), ("candle_1", 880, 0), ("coffin", 1250, 0),
-                   ("candle_1", 1500, 0), ("skull_pile", 1700, 0), ("coffin", 2050, 0), ("candle_1", 2400, 0),
-                   ("skull_pile", 2500, 0), ("tombstone", 2900, 0), ("candle_1", 3000, 0), ("coffin", 3700, 0)]
-                 + torches([350, 1100, 2050, 2600, 3300]),
-        "interacts": [
-            {"kind": "lever", "x": 800, "id": "C1", "label": "AKTIFKAN TUAS 1"},
-            {"kind": "lever", "x": 3200, "id": "C2", "label": "AKTIFKAN TUAS 2"},
-        ],
-        "levers_open": {"wall": "cat_gate", "need": ["C1", "C2"]},
-        "campfires": [500],
-        "enemies": [
-            S("soldier_b", 1300, 1100, 1550), S("soldier_b", 2450, 2250, 2700),
-            S("soldier_b", 2950, 2800, 3200),
-        ],
-        "triggers": [
-            {"x": 1750, "once": True, "lines": [
-                ("ALDRIC", "Lambang kerajaan... lorong ini dibangun jauh sebelum Eldoria berdiri."),
-                ("ALDRIC", "Apa yang disembunyikan para raja di bawah kapel?")
-            ]},
-        ],
-        "exit": {"x": 3780, "open_when": "wall_open:cat_gate"},
-    },
-    # ---------------------------------------------------------- BAB 3: JALAN MENUJU ISTANA
-    "bridge": {
-        "name": "Jembatan Menuju Istana", "theme": "bridge", "w": 4100, "start": 150,
-        "title": "JEMBATAN TERAKHIR",
-        "goals": [("cleared", "Kalahkan pasukan terakhir Kael"),
-                  ("always", "Seberangi jembatan menuju istana")],
-        "walls": [{"id": "bridge_gate", "x": 3900, "w": 50, "h": 280, "sprite": "gate", "open_when": "cleared"}],
-        "platforms": [(900, 180, 190), (1900, 220, 190), (2900, 180, 190)],
-        "props": [("campfire_1", 350, 0), ("banner", 700, 150), ("banner", 1600, 150), ("banner", 2600, 150),
-                   ("lamp_post_1", 480, 0), ("lamp_post_1", 1250, 0), ("lamp_post_1", 2200, 0),
-                   ("lamp_post_1", 3200, 0), ("rubble", 1450, 0), ("barrel", 2700, 0), ("barrel", 2760, 0)],
-        "campfires": [350],
-        "enemies": [
-            S("soldier_b", 1100, 900, 1350), S("soldier_b", 1700, 1500, 1950),
-            S("soldier_b", 2450, 2250, 2700), S("soldier_b", 3150, 2950, 3400),
-            A(1900, 220), A(3000, 180),
-        ],
-        "triggers": [
-            {"x": 500, "once": True, "lines": [
-                ("PRAJURIT", "Aldric! Kael memerintahkan kami menghentikanmu!"),
-                ("ALDRIC", "Kalian masih punya kesempatan untuk menyingkir."),
-                ("PRAJURIT", "Kami tak bisa melawan perintah raja!")
-            ]},
-        ],
-        "exit": {"x": 4000, "open_when": "wall_open:bridge_gate"},
-    },
     # ---------------------------------------------------------- BAB 3
     "village": {
         "name": "Desa Eldoria", "theme": "village", "w": 4800, "start": 160,
@@ -492,3 +368,303 @@ CREDITS = (
     "Pembuatan Game & Pixel Art\nDibuat dengan Python + Kivy\n\n"
     "Terima kasih telah bermain."
 )
+
+
+# =================================================================
+# KAMPANYE V4: DELAPAN KESATRIA, LIMA KUNCI, DAN TUJUH PENGKHIANAT
+# =================================================================
+# Setiap wilayah: 5 stage platforming -> safe zone -> boss.
+# Mesin game lama tetap dipakai; ruangan dibangun dari komponen yang sudah didukung.
+REGIONS = [
+    ("skull", "Istana Tulang", "skull", "Raja Tengkorak", "KUNCI TULANG", ["shade","soldier","archer","soldier","shade"]),
+    ("lava_dragon", "Gua Lava", "lava", "Naga Kepala Tiga", "KUNCI API", ["soldier","archer","shade","soldier","archer"]),
+    ("crystal", "Labirin Kristal", "crystal", "Ular Kristal", "KUNCI KRISTAL", ["shade","archer","soldier","shade","archer"]),
+    ("magma_golem", "Danau Magma", "magma", "Golem Batuan Magma", "KUNCI MAGMA", ["soldier","soldier","archer","shade","soldier"]),
+    ("reaper", "Gerbang Terakhir", "reaper", "Malaikat Maut", "KUNCI JIWA", ["shade","archer","shade","soldier","archer"]),
+    ("verdant", "Hutan Kerajaan", "verdant", "Sir Verdant", "SIGIL ALAM", ["soldier","shade","archer","soldier","shade"]),
+    ("zephyr", "Menara Angin", "zephyr", "Sir Zephyr", "SIGIL ANGIN", ["archer","shade","archer","soldier","shade"]),
+    ("volt", "Pembangkit Listrik Kuno", "volt", "Lady Volt", "SIGIL PETIR", ["shade","archer","soldier","archer","soldier"]),
+    ("terra", "Tambang Bawah Tanah", "terra", "Sir Terra", "SIGIL TANAH", ["soldier","shade","soldier","archer","shade"]),
+    ("aqua", "Kuil Air Suci", "aqua", "Lady Aqua", "SIGIL AIR", ["shade","archer","soldier","shade","archer"]),
+    ("ignis", "Gunung Berapi", "ignis", "Sir Ignis", "SIGIL API", ["soldier","archer","shade","soldier","archer"]),
+    ("lumen", "Kuil Cahaya Tertinggi", "lumen", "Lady Lumen", "SIGIL CAHAYA", ["archer","shade","soldier","archer","shade"]),
+]
+REGION_STAGE_NAMES = {
+ "skull":["Lereng Tulang Menanjak","Jembatan Gantung Kerangka","Koridor Duri Tegak","Ruang Ayunan Tulang","Tangga Spiral Runtuh"],
+ "lava_dragon":["Sungai Lava Mendatar","Dinding Panjat Panas","Jembatan Batu Runtuh","Ruang Loncatan Magma","Terowongan Angin Panas"],
+ "crystal":["Lorong Cermin Menyesatkan","Platform Mengambang Bergeser","Ruang Cahaya Silau","Jalur Transparan","Labirin Pendek Berputar"],
+ "magma_golem":["Pantai Magma Bergelombang","Jembatan Besi Panas","Dinding Loncat Ganda","Ruang Batu Jatuh","Jalan Sempit di Atas Jurang"],
+ "reaper":["Jalan Jiwa Mengambang","Koridor Bayangan","Ayunan Rantai Besar","Ruang Tekanan Udara","Tangga Menuju Gerbang"],
+ "verdant":["Jalan Setapak Hutan","Kanopi Pohon","Rawa Beracun","Jaring Laba-laba Raksasa","Lorong Akar Bergelombang"],
+ "zephyr":["Lereng Berangin","Platform Terbang","Terowongan Angin Putar","Jembatan Tali Tinggi","Naik ke Puncak Menara"],
+ "volt":["Lantai Bertegangan","Platform Magnet","Koridor Petir","Ruang Coil","Jalan Sempit Berarus"],
+ "terra":["Terowongan Menurun","Ruang Runtuhan","Dinding Panjat Batu","Jembatan Kayu Rapuh","Lorong Gempa"],
+ "aqua":["Saluran Air Dangkal","Platform Mengapung","Terowongan Bawah Air","Air Terjun Bertingkat","Kuil Tergenang"],
+ "ignis":["Lereng Abu Panas","Jembatan Lava","Ruang Letusan Kecil","Dinding Panjat Berapi","Jalan Menuju Kawah"],
+ "lumen":["Tangga Cahaya","Platform Suci Mengambang","Koridor Cermin Cahaya","Ruang Kolom Cahaya","Naik ke Puncak Kuil"],
+}
+HAZARD_HINTS = [
+ "Platform runtuh dan musuh muncul dari bawah.",
+ "Jalur sempit dengan pijakan bergerak dan serangan dari udara.",
+ "Lorong vertikal, pijakan tinggi, serta jebakan berkala.",
+ "Ayunan berbahaya dan platform yang berpindah.",
+ "Jalur akhir dengan tekanan waktu dan satu musuh elite.",
+]
+FLOW = [("title", None), ("cs", "v4_prolog"), ("cs", "v4_betrayal"), ("cs", "v4_awakening")]
+ROOMS = {}
+
+def _platforms_for(key, si):
+    """Layout platform unik per wilayah + index stage agar tidak boring."""
+    # base horizontal progression
+    layouts = {
+        0: [  # lereng / entry
+            [(520, 140, 160), (780, 210, 120), (1050, 160, 150), (1350, 240, 130), (1600, 180, 160)],
+            [(480, 130, 140), (720, 250, 100), (980, 180, 140), (1280, 300, 110), (1520, 200, 150)],
+            [(500, 150, 180), (850, 220, 90), (1100, 280, 120), (1400, 190, 160)],
+            [(460, 120, 120), (700, 200, 140), (1000, 270, 100), (1250, 180, 150), (1550, 260, 120)],
+            [(510, 160, 150), (800, 240, 110), (1080, 170, 160), (1380, 290, 100), (1620, 210, 140)],
+        ],
+        1: [  # tinggi / jembatan
+            [(540, 180, 100), (750, 280, 90), (980, 200, 130), (1220, 320, 90), (1480, 240, 140)],
+            [(500, 150, 120), (780, 300, 80), (1050, 220, 110), (1320, 340, 85), (1580, 250, 130)],
+            [(560, 200, 110), (820, 270, 100), (1120, 190, 140), (1400, 310, 95), (1650, 220, 120)],
+            [(480, 170, 130), (760, 290, 90), (1040, 210, 120), (1300, 330, 80), (1560, 240, 150)],
+            [(530, 190, 100), (800, 260, 110), (1100, 300, 90), (1420, 200, 140), (1680, 270, 110)],
+        ],
+        2: [  # vertikal / multi-level
+            [(500, 140, 120), (720, 230, 100), (720, 340, 90), (1050, 180, 140), (1300, 280, 110), (1550, 200, 130)],
+            [(480, 160, 110), (750, 250, 90), (750, 360, 80), (1080, 200, 120), (1350, 300, 100), (1600, 220, 140)],
+            [(520, 150, 130), (800, 240, 100), (800, 350, 85), (1120, 190, 130), (1400, 290, 95), (1650, 210, 120)],
+            [(500, 170, 100), (780, 260, 110), (780, 370, 80), (1100, 210, 120), (1380, 310, 90), (1620, 230, 130)],
+            [(540, 145, 120), (760, 235, 95), (760, 345, 85), (1060, 185, 140), (1320, 275, 105), (1580, 205, 125)],
+        ],
+        3: [  # ayunan / gap besar
+            [(500, 150, 100), (820, 220, 80), (1150, 160, 100), (1480, 250, 90)],
+            [(480, 180, 90), (850, 260, 75), (1200, 190, 95), (1520, 280, 85)],
+            [(520, 140, 110), (880, 230, 70), (1180, 170, 100), (1500, 240, 90)],
+            [(500, 160, 95), (860, 250, 80), (1220, 180, 90), (1550, 270, 80)],
+            [(540, 155, 100), (900, 240, 75), (1250, 200, 95), (1580, 260, 85)],
+        ],
+        4: [  # final pressure
+            [(500, 150, 140), (780, 230, 100), (1050, 310, 90), (1320, 200, 120), (1580, 280, 110)],
+            [(480, 170, 120), (800, 250, 90), (1100, 330, 80), (1380, 210, 110), (1620, 290, 100)],
+            [(520, 140, 130), (820, 220, 100), (1120, 300, 85), (1400, 190, 130), (1650, 270, 95)],
+            [(500, 160, 110), (790, 240, 95), (1080, 320, 80), (1360, 200, 120), (1600, 280, 105)],
+            [(540, 150, 125), (810, 235, 90), (1090, 305, 85), (1370, 195, 115), (1630, 265, 100)],
+        ],
+    }
+    # region-specific bias
+    extra = []
+    if key in ("skull", "reaper"):
+        extra = [(640, 320, 70), (1480, 340, 70)] if si % 2 == 0 else [(900, 360, 60)]
+    elif key in ("lava_dragon", "magma_golem", "ignis"):
+        extra = [(950, 140, 80), (1300, 140, 80)]  # low platforms near "lava"
+    elif key == "crystal":
+        extra = [(1000, 380, 90), (1400, 360, 80)]
+    elif key == "zephyr":
+        extra = [(700, 380, 70), (1200, 400, 70), (1500, 360, 70)]
+    elif key == "aqua":
+        extra = [(900, 130, 160), (1300, 130, 140)]
+    elif key == "volt":
+        extra = [(860, 300, 60), (1240, 300, 60)]
+    elif key == "terra":
+        extra = [(680, 200, 100), (1100, 180, 100)]
+    elif key == "verdant":
+        extra = [(600, 280, 90), (1450, 300, 90)]
+    elif key == "lumen":
+        extra = [(900, 340, 80), (1400, 320, 80)]
+    base = list(layouts[si][si % 5])
+    # buat sedikit unik per wilayah
+    offset = (abs(hash(key)) % 7) * 12 - 30
+    plats = []
+    for x, y, w in base:
+        plats.append((x + offset, y + (abs(hash(key + str(si))) % 5) * 4, w))
+    plats.extend(extra)
+    return plats
+
+def _hazards_for(key, si):
+    """Hazard unik berdasarkan tema wilayah."""
+    hz = []
+    if key in ("lava_dragon", "magma_golem", "ignis"):
+        hz = [{"x": 700 + si*40, "w": 120, "type": "lava"},
+              {"x": 1200, "w": 100, "type": "lava"}]
+        if si >= 2:
+            hz.append({"x": 950, "w": 80, "type": "lava_burst"})
+    elif key in ("skull", "reaper"):
+        hz = [{"x": 850, "w": 90, "type": "spikes"},
+              {"x": 1400, "w": 90, "type": "spikes"}]
+        if si % 2 == 1:
+            hz.append({"x": 1100, "w": 70, "type": "bone_trap"})
+    elif key == "crystal":
+        hz = [{"x": 900, "w": 100, "type": "crystal"},
+              {"x": 1350, "w": 80, "type": "crystal"}]
+    elif key == "zephyr":
+        hz = [{"x": 800, "w": 110, "type": "wind"},
+              {"x": 1300, "w": 110, "type": "wind"}]
+    elif key == "volt":
+        hz = [{"x": 880, "w": 90, "type": "shock"},
+              {"x": 1320, "w": 90, "type": "shock"}]
+    elif key == "aqua":
+        hz = [{"x": 750, "w": 130, "type": "water"},
+              {"x": 1250, "w": 120, "type": "water"}]
+    elif key == "terra":
+        hz = [{"x": 900, "w": 100, "type": "quake"},
+              {"x": 1400, "w": 90, "type": "quake"}]
+    elif key == "verdant":
+        hz = [{"x": 820, "w": 100, "type": "poison"},
+              {"x": 1380, "w": 90, "type": "poison"}]
+    elif key == "lumen":
+        hz = [{"x": 950, "w": 90, "type": "light"},
+              {"x": 1400, "w": 90, "type": "light"}]
+    else:
+        hz = [{"x": 1000, "w": 100, "type": "spikes"}]
+    if si == 4:  # stage terakhir lebih padat
+        hz.append({"x": 1600, "w": 80, "type": hz[0]["type"] if hz else "spikes"})
+    return hz
+
+for ri, (key, region, theme, bossname, reward, enemy_cycle) in enumerate(REGIONS):
+    for si in range(5):
+        rid = f"v4_{key}_{si+1}"
+        x0 = 420 + si * 160
+        kind = enemy_cycle[si]
+        if kind == "shade":
+            enemies = [SH(x0 + 80, 240 + si * 10, group="A"), SH(x0 + 420, 290 + si * 8, group="A")]
+            if si >= 3:
+                enemies.append(SH(x0 + 250, 340, group="A"))
+        elif kind == "archer":
+            enemies = [A(x0 + 60, 160 + si * 15, skin="arch_" + key), S("sold_" + key, x0 + 400, x0 + 300, x0 + 520)]
+            if si >= 2:
+                enemies.append(A(x0 + 550, 220, skin="arch_" + key))
+        else:
+            enemies = [
+                S("sold_" + key, x0, x0 - 80, x0 + 140),
+                S("sold_" + key, x0 + 380, x0 + 280, x0 + 500),
+            ]
+            if si >= 3:
+                enemies.append(S("sold_" + key, x0 + 200, x0 + 120, x0 + 280))
+
+        platforms = _platforms_for(key, si)
+        props = torches([280, 900, 1550], 120)
+        if key in ("skull", "reaper", "terra"):
+            props += [("skull_pile", 610, 0), ("coffin", 1320, 0)]
+        if key in ("lava_dragon", "magma_golem", "ignis"):
+            props += [("rubble", 620, 0), ("torch_2", 1350, 0)]
+        if key == "verdant":
+            props += [("dead_tree", 650, 0), ("house1", 1320, 0)]
+        if key == "zephyr":
+            props += [("banner", 680, 150), ("banner", 1360, 150)]
+        if key == "aqua":
+            props += [("candle_1", 650, 0), ("candle_2", 1330, 0)]
+        if key == "lumen":
+            props += [("crown", 1390, 0)]
+        if key == "volt":
+            props += [("banner", 700, 140), ("crate", 1400, 0)]
+        if key == "crystal":
+            props += [("candle_1", 700, 0), ("candle_2", 1450, 0)]
+
+        ROOMS[rid] = {
+            "name": f"{region} — Stage {si+1}: {REGION_STAGE_NAMES[key][si]}",
+            "theme": theme, "w": 1950, "start": 140,
+            "title": f"{region.upper()} | STAGE {si+1}/5",
+            "goals": [("cleared", f"Atasi rintangan dan kalahkan penjaga: {HAZARD_HINTS[si]}"),
+                      ("always", "Teruskan perjalanan")],
+            "platforms": platforms,
+            "props": props,
+            "hazards": _hazards_for(key, si),
+            "campfires": [],
+            "enemies": enemies,
+            "exit": {"x": 1880, "open_when": "cleared"},
+        }
+        FLOW.append(("room", rid))
+
+    safe_id = f"v4_{key}_safe"
+    FLOW.append(("room", safe_id))
+    ROOMS[safe_id] = {
+        "name": f"Perkemahan Aman — {region}", "theme": theme, "w": 1100, "start": 150,
+        "title": "ZONA AMAN — Api unggun memulihkan seluruh HP",
+        "goals": [("always", "Istirahat, pulihkan HP, dan kunjungi pedagang sebelum bos")],
+        "props": [("campfire_1", 360, 0), ("crate", 730, 0)] + torches([180, 900], 120),
+        "campfires": [360],
+        "interacts": [{"kind": "shop", "x": 760, "label": "PEDAGANG"}],
+        "npcs": [{"skin": "villager1", "x": 760, "lines": [("PEDAGANG", "Persediaanmu akan menentukan apakah kau keluar hidup-hidup. Beli senjata & ramuan!")]}],
+        "exit": {"x": 1040, "open_when": "always"},
+    }
+
+    boss_id = f"v4_{key}_boss"
+    FLOW.append(("room", boss_id))
+    if ri == 4:
+        FLOW.append(("cs", "v4_return"))
+    boss_hp = 42 + ri * 3
+    # arena boss sedikit lebih luas + platform pendukung sesuai gaya
+    boss_plats = []
+    if key in ("zephyr", "crystal", "lumen", "volt"):
+        boss_plats = [(450, 200, 120), (900, 260, 100), (1350, 200, 120)]
+    elif key in ("lava_dragon", "magma_golem", "ignis"):
+        boss_plats = [(500, 180, 100), (1200, 180, 100)]
+    elif key in ("skull", "reaper"):
+        boss_plats = [(600, 220, 90), (1100, 220, 90)]
+
+    ROOMS[boss_id] = {
+        "name": f"Boss: {bossname}", "theme": theme, "w": 1800, "start": 140,
+        "title": f"BOSS: {bossname}",
+        "goals": [("cleared", f"Kalahkan {bossname} dan rebut {reward}"), ("always", "Lanjutkan perjalanan")],
+        "props": [("banner", 480, 150), ("throne", 1400, 0)] + torches([260, 900, 1550], 120),
+        "platforms": boss_plats,
+        "enemies": [{"kind": "general", "skin": "general", "x": 1280, "hp": boss_hp,
+                     "name": bossname, "boss_style": key}],
+        "exit": {"x": 1720, "open_when": "cleared"},
+        "boss_reward": reward,
+    }
+
+FLOW += [("cs", "v4_ending"), ("credits", None)]
+
+CUTSCENES.update({
+ "v4_prolog":[
+  {"op":"fade","to":1.0,"dur":0.0},{"op":"bg","theme":"hall"},
+  {"op":"actors","set":[("aldric","aldric_idle",0.42,False),("kael","kael_idle",0.22,False),("king","king_idle",0.76,True)]},
+  {"op":"fade","to":0.0,"dur":1.0},{"op":"title","text":"PROLOG","sub":"DELAPAN KESATRIA"},
+  {"op":"narr","text":"Delapan kesatria elemen berdiri bersama demi melindungi Eldoria."},
+  {"op":"say","who":"ALDRIC","text":"Beast of the End telah tumbang. Eldoria akhirnya aman."},
+  {"op":"say","who":"KAEL","text":"Kita berhasil, saudara. Tak ada yang bisa memisahkan kita."},
+  {"op":"narr","text":"Namun kemenangan itu menyimpan awal dari pengkhianatan."},
+  {"op":"fade","to":1.0,"dur":1.0}],
+ "v4_betrayal":[
+  {"op":"bg","theme":"throne"},{"op":"actors","set":[("aldric","aldric_idle",0.48,False),("kael","kaelk_idle",0.22,False)]},
+  {"op":"title","text":"CHAPTER 1","sub":"PENGKHIANATAN TUJUH KESATRIA"},
+  {"op":"fade","to":0.0,"dur":0.8},
+  {"op":"say","who":"ALDRIC","text":"Kalian memanggilku? Di mana Raja dan para penjaga?"},
+  {"op":"say","who":"KAEL","text":"Lihat sekelilingmu, Aldric. Mereka semua sudah memilih pihak."},
+  {"op":"say","who":"ALDRIC","text":"Kita bersumpah melindungi Eldoria bersama!"},
+  {"op":"say","who":"KAEL","text":"Sumpah itu berakhir saat kau menjadi pahlawan yang dipuja semua orang."},
+  {"op":"flash","color":(0.8,0.2,0.2),"dur":0.6},{"op":"shake","dur":0.7},
+  {"op":"say","who":"ALDRIC","text":"Tujuh lawan satu... jadi inilah akhir persaudaraan kita."},
+  {"op":"narr","text":"Tujuh elemen menghantam Aldric. Tubuhnya runtuh, jiwanya terlempar ke Dunia Bawah."},
+  {"op":"fade","to":1.0,"dur":1.0}],
+ "v4_awakening":[
+  {"op":"bg","theme":"dungeon"},{"op":"actors","set":[("aldric","aldric_lie",0.42,False),("morwen","morwen_idle",0.76,True)]},
+  {"op":"title","text":"CHAPTER 2","sub":"KEBANGKITAN DI DUNIA BAWAH"},
+  {"op":"fade","to":0.0,"dur":1.0},
+  {"op":"narr","text":"Di tepi Sungai Jiwa, Aldric mendengar bisikan dari balik kabut."},
+  {"op":"say","who":"MORWEN","text":"Untuk kembali ke permukaan, kau harus mengumpulkan lima kunci dari para penjaga."},
+  {"op":"say","who":"ALDRIC","text":"Aku akan kembali. Mereka akan menjawab semua pengkhianatan ini."},
+  {"op":"say","who":"MORWEN","text":"Kekuatan gelap akan membantumu. Namun setiap kekuatan meminta harga."},
+  {"op":"call","fn":"transform"},{"op":"act","id":"aldric","spr":"dark_idle","x":0.42},
+  {"op":"narr","text":"Dark Knight terlahir. Lima kunci akan membuka jalan pulang."},
+  {"op":"fade","to":1.0,"dur":0.8}],
+ "v4_return":[
+  {"op":"bg","theme":"dungeon"},{"op":"actors","set":[("aldric","dark_idle",0.42,False),("morwen","morwen_idle",0.76,True)]},
+  {"op":"title","text":"CHAPTER 4","sub":"KEMBALI KE PERMUKAAN"},
+  {"op":"fade","to":0.0,"dur":0.8},
+  {"op":"say","who":"MORWEN","text":"Lima kunci telah terkumpul. Gerbang jiwa terbuka. Jalanmu kembali ke Eldoria."},
+  {"op":"say","who":"ALDRIC","text":"Aku akan menemui tujuh pengkhianat itu. Tak seorang pun akan lolos."},
+  {"op":"narr","text":"Aldric melangkah kembali ke permukaan. Kini, perburuan dimulai."},
+  {"op":"fade","to":1.0,"dur":0.8}],
+ "v4_ending":[ 
+  {"op":"bg","theme":"throne"},{"op":"actors","set":[("aldric","dark_idle",0.44,False)]},
+  {"op":"title","text":"CHAPTER 5","sub":"LEGENDA DARK KNIGHT"},
+  {"op":"fade","to":0.0,"dur":0.8},
+  {"op":"narr","text":"Ketujuh kesatria telah tumbang. Delapan kursi elemen kini kosong."},
+  {"op":"say","who":"ALDRIC","text":"Aku telah membalas semuanya... tetapi tak ada kemenangan yang tersisa."},
+  {"op":"narr","text":"Aldric meninggalkan Eldoria. Kerajaan mengenangnya sebagai kesatria yang dikhianati dan tidak pernah memaafkan."},
+  {"op":"fade","to":1.0,"dur":1.2}],
+})

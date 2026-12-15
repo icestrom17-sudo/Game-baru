@@ -12,9 +12,12 @@ from PIL import Image, ImageDraw
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "assets")
 os.makedirs(OUT, exist_ok=True)
-for f in os.listdir(OUT):
-    if f.endswith(".png"):
-        os.remove(os.path.join(OUT, f))
+
+
+def clean_assets():
+    for f in os.listdir(OUT):
+        if f.endswith(".png"):
+            os.remove(os.path.join(OUT, f))
 
 OL = (16, 12, 24, 255)  # warna garis tepi sprite
 
@@ -114,7 +117,8 @@ def sword_px(p, x0, y0, x1, y1, blade=C(214, 222, 236), edge=C(150, 160, 186), g
 
 
 def human(pal, pose="idle", W=32, H=32, dim=None, helm="none", cape=True, weapon=None, shield=False,
-          back_sword=False, crown=False, beard=False, robe=False, staff=False, bow=False, tabard=False):
+          back_sword=False, crown=False, beard=False, robe=False, staff=False, bow=False, tabard=False,
+          extra=None):
     d = dict(hw=8, hh=8, tw=10, th=10, ll=9, al=8)
     if dim:
         d.update(dim)
@@ -372,6 +376,9 @@ def human(pal, pose="idle", W=32, H=32, dim=None, helm="none", cape=True, weapon
         p.rect(ax + 3, ty + 4, ax + 4, ty + 9, S["trim"])
         p.rect(ax + 2, ty + 3, ax + 5, ty + 3, shade(S["armor2"], 1.2))
 
+    if extra:
+        extra(p, dict(cx=cx, hy=hy, ty=ty, x0=x0, x1=x1, hand=hand, tip=tip, g=g, W=W, H=H, hh=hh, hw=hw,
+                      pose=pose, yl=yl, tw=tw, ax=ax, ay=ay))
     p.outline()
     return p
 
@@ -1030,11 +1037,43 @@ def make_icon():
     big.save(os.path.join(OUT, "presplash.png"))
 
 
+def prune_unused_themes():
+    """Buang tema dunia yang tidak dipakai story.py (APK lebih kecil)."""
+    try:
+        import story
+    except Exception:
+        return
+    used = {"forest"}                      # layar judul memakai tema hutan
+    for r in story.ROOMS.values():
+        used.add(r["theme"])
+    for ops in story.CUTSCENES.values():
+        for op in ops:
+            if op["op"] == "bg":
+                used.add(op["theme"])
+    have = {f[4:-4] for f in os.listdir(OUT) if f.startswith("sky_")}
+    gone = []
+    for th in sorted(have - used):
+        for pre in ("sky_", "far_", "near_", "floor_", "plat_"):
+            fp = os.path.join(OUT, pre + th + ".png")
+            if os.path.exists(fp):
+                os.remove(fp)
+        gone.append(th)
+    if gone:
+        print("Tema tak terpakai dibuang:", ", ".join(gone))
+
+
 if __name__ == "__main__":
+    clean_assets()
     make_humans()
     make_creatures_fx()
     make_props()
     make_props2()
     make_scenery()
     make_icon()
+    try:
+        import gen_world
+        gen_world.make_all()
+    except ImportError:
+        pass
+    prune_unused_themes()
     print("Selesai:", len(os.listdir(OUT)), "file ->", OUT)
